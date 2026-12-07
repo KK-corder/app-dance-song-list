@@ -7,9 +7,15 @@
 
 ## 🔴 次にやる
 
-- [ ] 要件を決める: 誰が・何のために使うか、最小構成で何ができれば完成かを README に書く
+- [x] ~~要件を決める~~ → 2026-12-07 本人と決めた（`docs/decisions.md`）。README に書いた
+- [ ] `/build` でブリーフ [`docs/briefs/20261207-01-first-version.md`](docs/briefs/20261207-01-first-version.md) を Codex に作らせて点検する。Codex の事前点検から（effort=high）
+- [ ] （本人・家で 10 分）YouTube の API キーを作る: [`docs/youtube-api-key.md`](docs/youtube-api-key.md)。課金は有効にしない
 
 ## 🟡 そのあと
+
+- [ ] （Claude）点検が通ったら、リマインダーの Choreo 95 件を `~/WorkSpace/_system/scripts/bin/reminders_ek list Choreo`（サンドボックスの外）で読み、`import/choreo.import.json`（git に入れない）に変える。【次やる】→ 次やる・【やりたい】→ やりたい、【スタジオ】【エモゼミ】【mobHP】【Choreo】はタグにし、その曲の段階を本人に聞いてから作る
+- [ ] （Claude）本人に確かめてから `app-dance-song-list` を非公開で作り、公開にして Pages で配信する（`mobile-pwa` §6）
+- [ ] （本人）iPhone で読み込み、件数が 95 と合ったら、リマインダーの Choreo を消してよいか Claude に言う（消すのは本人の確認のあと）
 
 ## 🟢 いつか
 
