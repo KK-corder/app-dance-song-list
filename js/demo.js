@@ -1,0 +1,75 @@
+// ?demo=1 の作り物のデータと作り物の検索。曲名・動画は全部架空（外の通信をしない）
+
+function fakeId(n) {
+  return `demo${String(n).padStart(7, '0')}`; // 11 文字（YouTube の id と同じ長さ）
+}
+
+function v(n, title, channel) {
+  return { id: fakeId(n), title, channel };
+}
+
+export function demoSongs(now = new Date().toISOString()) {
+  const rows = [
+    ['want', 'Paper Lantern Parade', 'Moonlit Ferry', ['スタジオ'], 'サビ', '', 1],
+    ['want', 'Velvet Signal', 'The Quiet Arcade', ['Choreo'], '', 'テンポ速め。0.75 から', 2],
+    ['want', 'Cloudberry Drive', 'Saki Hoshino', [], '1番', '', null],
+    ['next', 'Midnight Runner', 'Neon Harbor', ['スタジオ', 'エモゼミ'], 'A・B・1サビ', '', 3],
+    ['next', 'Blue Hour', 'Glass Orchard', [], '', '動画をまだ選んでいない', null],
+    ['next', 'Lemon Soda Skies', 'Kaito Ame', ['mobHP'], '1番', '', 4],
+    ['practicing', 'Gravity Waltz', 'Orbit Lane', ['スタジオ'], 'ブレイク・ラスサビ', '腕の角度を鏡で見る', 5],
+    ['practicing', 'Paper Planes Again', 'Hana & the Tides', ['Choreo'], 'サビだけ', '', 6],
+    ['filmed', 'Static Bloom', 'Rina Kuze', [], '全部', '撮り直すかも', 7],
+    ['filmed', 'Sunday Satellite', 'Low Tide Club', ['エモゼミ'], 'サビ', '', 8],
+    ['posted', 'Copper Moon', 'Velvet Ferris', ['スタジオ'], '1番', '', 9],
+    ['posted', 'Afterglow Stairs', 'Mio Saeki', ['Choreo'], 'ラスサビ', '', 10],
+  ];
+  const order = {};
+  return rows.map(([stage, title, artist, tags, parts, note, vid], i) => {
+    order[stage] = (order[stage] || 0);
+    const video = vid ? v(vid, `${title} – Dance Practice（作り物）`, `Demo Choreo ${vid}`) : null;
+    const candidates = vid ? [video, v(vid + 100, `${title} 振り付け 反転（作り物）`, 'Mirror Studio（作り物）'), v(vid + 200, `${title} tutorial（作り物）`, 'Slow Steps（作り物）')] : [];
+    return {
+      id: `demo-${i + 1}`,
+      title,
+      artist,
+      stage,
+      tags,
+      parts,
+      note,
+      video,
+      candidates,
+      rate: title === 'Midnight Runner' ? 0.75 : 1,
+      mirror: title === 'Gravity Waltz',
+      loop: title === 'Midnight Runner' ? { start: 56, end: 101, on: true } : null,
+      postUrl: stage === 'posted' ? `https://example.com/demo-post-${i + 1}` : '',
+      order: order[stage]++,
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+}
+
+let counter = 500;
+
+// 作り物の検索: 3 本の候補を少し待ってから返す
+export async function fakeSearch(song, { delayMs = 400 } = {}) {
+  await new Promise((r) => setTimeout(r, delayMs));
+  const base = counter;
+  counter += 3;
+  const t = song.title;
+  return {
+    ok: true,
+    videos: [
+      v(base, `${t} – Dance Practice（作り物）`, 'Demo Choreo（作り物）'),
+      v(base + 1, `${t} 振り付け 反転（作り物）`, 'Mirror Studio（作り物）'),
+      v(base + 2, `${t} tutorial（作り物）`, 'Slow Steps（作り物）'),
+    ],
+  };
+}
+
+// 作り物の動画の長さ（id から決める）
+export function demoDuration(videoId) {
+  let h = 0;
+  for (const c of String(videoId)) h = (h * 31 + c.charCodeAt(0)) % 997;
+  return 150 + (h % 90);
+}

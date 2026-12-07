@@ -8,7 +8,8 @@
 ## 🔴 次にやる
 
 - [x] ~~要件を決める~~ → 2026-12-07 本人と決めた（`docs/decisions.md`）。README に書いた
-- [ ] `/build` でブリーフ [`docs/briefs/20261207-01-first-version.md`](docs/briefs/20261207-01-first-version.md) を Codex に作らせて点検する。Codex の事前点検から（effort=high）
+- [x] ~~最初の版を作って点検する~~ → 2026-12-07 夜、Codex の枠が Windows 優先のため Claude が実装（本人了承）。別の会話の Claude の点検で 4 件（追加の二度押し・検索中に開く・スワイプ後のタップ・容量不足の知らせ）を再現して直した。テスト 79 件。Claude が headless Chrome の 390×844 ライト・ダークで、段階の移動と再読み込み・再生の操作と開き直し・追加・`<img onerror>` が文字のまま、を確かめた。報告 `docs/reports/20261207-2233-20261207-01-first-version.md`
+- [ ] （Codex が空いたら・任意）Codex の点検もかける（`codex-run.sh xreview`）
 - [ ] （本人・家で 10 分）YouTube の API キーを作る: [`docs/youtube-api-key.md`](docs/youtube-api-key.md)。課金は有効にしない
 
 ## 🟡 そのあと

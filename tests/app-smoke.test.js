@@ -1,0 +1,480 @@
+// app.js（画面）を偽 DOM の上で実際に起動し、主な流れが落ちずに動くかを確かめる。
+// 見た目（大きさ・色・はみ出し）はここでは確かめられない。それは Claude が Chrome で見る。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createFakeDocument, buildIndexSkeleton, FakeEvent, FakeNode } from './fake-dom.js';
+import { memoryStorage } from './helpers.js';
+import { DEMO_STORAGE_KEY, STORAGE_KEY, API_KEY_STORAGE_KEY } from '../js/model.js';
+
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+let run = 0;
+
+// 本物のプレーヤーの代わり（IFrame API を読みに行かない）
+class FakeYTPlayer {
+  constructor(target, opts) { this.opts = opts; setTimeout(() => opts.events.onReady(), 0); }
+  getPlayerState() { return 2; }
+  getCurrentTime() { return 0; }
+  getDuration() { return 200; }
+  getAvailablePlaybackRates() { return [0.5, 0.75, 1, 1.25]; }
+  getPlaybackRate() { return 1; }
+  seekTo() {}
+  playVideo() {}
+  pauseVideo() {}
+  setPlaybackRate() {}
+  destroy() {}
+}
+
+async function boot({ search = '?demo=1', storage = memoryStorage(), storageThrows = false, fetch = null } = {}) {
+  globalThis.fetch = fetch || (() => Promise.reject(new Error('テストでは通信しない')));
+  globalThis.YT = { Player: FakeYTPlayer };
+  const doc = createFakeDocument();
+  buildIndexSkeleton(doc, html);
+  globalThis.document = doc;
+  globalThis.window = globalThis;
+  globalThis.Node = FakeNode;
+  globalThis.location = { search, protocol: 'http:' };
+  if (!globalThis.navigator) globalThis.navigator = {};
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  if (storageThrows) {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  } else {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage, writable: true });
+  }
+  run += 1;
+  await import(`../js/app.js?run=${run}`);
+  await wait(5);
+  return { doc, storage };
+}
+
+const $ = (sel) => globalThis.document.querySelector(sel);
+const $$ = (sel) => globalThis.document.querySelectorAll(sel);
+const rowTitles = () => $$('.swipe .t1').map((n) => n.textContent);
+const segCounts = () => $$('#stage-seg .seg-count').map((n) => Number(n.textContent));
+const clickStage = (id) => $$('#stage-seg .seg-item').find((b) => b.dataset.stage === id).click();
+const topSheet = () => { const s = $$('.sheet-wrap'); return s[s.length - 1]; };
+const noStrayText = (label) => {
+  const t = globalThis.document.documentElement.textContent;
+  assert.ok(!/null|undefined|NaN|\[object Object\]/.test(t), `${label}: 変な文字が出ている`);
+};
+const closeAllSheets = async () => {
+  noStrayText('閉じる前');
+  for (const s of $$('.sheet-wrap').reverse()) s.querySelector('.backdrop').click();
+  await wait(320);
+};
+
+function swipe(row, dx) {
+  const c = row.querySelector('.row-content');
+  c.dispatchEvent(new FakeEvent('pointerdown', { clientX: 200, clientY: 10, pointerId: 1, button: 0 }));
+  c.dispatchEvent(new FakeEvent('pointermove', { clientX: 200 + dx / 2, clientY: 11, pointerId: 1 }));
+  c.dispatchEvent(new FakeEvent('pointermove', { clientX: 200 + dx, clientY: 12, pointerId: 1 }));
+  c.dispatchEvent(new FakeEvent('pointerup', { clientX: 200 + dx, clientY: 12, pointerId: 1 }));
+}
+
+test('デモ: 5 つの段階を切り替えると各段階の曲が出て、数が合う。検索で絞れる', async () => {
+  await boot();
+  assert.equal($$('#stage-seg .seg-item').length, 5);
+  assert.deepEqual(segCounts(), [3, 3, 2, 2, 2]);
+  const ids = ['want', 'next', 'practicing', 'filmed', 'posted'];
+  ids.forEach((id, i) => {
+    clickStage(id);
+    assert.equal($$('.swipe').length, segCounts()[i], id);
+    assert.match($('#section-head').textContent, new RegExp(`· ${segCounts()[i]} 曲`));
+  });
+  const input = $('#search-input');
+  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['ブレイク', 'practicing', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
+    input.value = q;
+    input.dispatchEvent(new FakeEvent('input'));
+    clickStage(stage);
+    assert.deepEqual(rowTitles(), expect, q);
+    assert.equal(segCounts().reduce((a, b) => a + b, 0), expect.length);
+  }
+  input.value = 'ありえない言葉';
+  input.dispatchEvent(new FakeEvent('input'));
+  assert.equal($('#empty-note').hidden, false);
+  assert.equal($('#empty-note').textContent, '見つかりません');
+  input.value = '';
+  input.dispatchEvent(new FakeEvent('input'));
+  noStrayText('一覧');
+  // 設定（デモ）・曲を追加のシートも開く
+  $('#settings-button').click();
+  noStrayText('設定（デモ）');
+  await closeAllSheets();
+  $('#add-button').click();
+  await closeAllSheets();
+});
+
+test('デモ: 左スワイプ「次の段階へ」で移り、再読み込みしても残る。右スワイプで戻る。並べ替えも残る', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  clickStage('next');
+  const first = $$('.swipe')[0];
+  const title = first.querySelector('.t1').textContent;
+  swipe(first, -150);
+  assert.ok(first.classList.contains('is-open'));
+  assert.equal(first.querySelector('.row-content').style.transform, 'translateX(-172px)');
+  first.querySelector('.act-next').click();
+  assert.ok(!rowTitles().includes(title));
+  clickStage('practicing');
+  assert.ok(rowTitles().includes(title));
+  assert.equal(storage.getItem(STORAGE_KEY), null); // デモは本物のキーに書かない
+  assert.ok(storage.getItem(DEMO_STORAGE_KEY).includes(title));
+
+  // 再読み込み
+  await boot({ storage });
+  clickStage('practicing');
+  assert.equal(rowTitles()[rowTitles().length - 1], title);
+  // 右スワイプで戻す
+  const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === title);
+  swipe(row, 120);
+  assert.ok(row.classList.contains('is-open'));
+  row.querySelector('.act-prev').click();
+  clickStage('next');
+  assert.ok(rowTitles().includes(title));
+
+  // 縦の動きはスワイプにしない
+  const r0 = $$('.swipe')[0];
+  const c0 = r0.querySelector('.row-content');
+  c0.dispatchEvent(new FakeEvent('pointerdown', { clientX: 100, clientY: 10, pointerId: 2, button: 0 }));
+  c0.dispatchEvent(new FakeEvent('pointermove', { clientX: 108, clientY: 60, pointerId: 2 }));
+  c0.dispatchEvent(new FakeEvent('pointerup', { clientX: 108, clientY: 60, pointerId: 2 }));
+  assert.ok(!r0.classList.contains('is-open'));
+
+  // 編集 → ≡ を掴んで下へ 2 行ぶん
+  clickStage('want');
+  const before = rowTitles();
+  $('#edit-button').click();
+  assert.equal($('#edit-button').textContent, '完了');
+  const handle = $$('.swipe')[0].querySelector('.handle');
+  handle.dispatchEvent(new FakeEvent('pointerdown', { clientX: 350, clientY: 20, pointerId: 3 }));
+  handle.dispatchEvent(new FakeEvent('pointermove', { clientX: 350, clientY: 20 + 54 * 2, pointerId: 3 }));
+  handle.dispatchEvent(new FakeEvent('pointerup', { clientX: 350, clientY: 20 + 54 * 2, pointerId: 3 }));
+  const after = rowTitles();
+  assert.deepEqual(after, [before[1], before[2], before[0]]);
+  $('#edit-button').click();
+  await boot({ storage });
+  clickStage('want');
+  assert.deepEqual(rowTitles(), after);
+});
+
+test('デモ: 曲を足すと作り物の検索で 1 本目が付き、ほかの動画・URL で差し替えられる。曲名の <img onerror> は文字のまま', async () => {
+  const storage = memoryStorage();
+  const { doc } = await boot({ storage });
+  const evil = '<img src=x onerror="globalThis.__pwned=1">';
+  $('#add-button').click();
+  const sheet = topSheet();
+  const fields = sheet.querySelectorAll('.field-input');
+  fields[0].value = evil;
+  fields[0].dispatchEvent(new FakeEvent('input'));
+  const addBtn = sheet.querySelector('.sheet-nav').children[2];
+  assert.equal(addBtn.textContent, '追加');
+  assert.equal(addBtn.disabled, false);
+  addBtn.click();
+  await wait(700); // 作り物の検索（400ms）
+  clickStage('want');
+  const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === evil);
+  assert.ok(row, '足した曲が「やりたい」にある');
+  const t1 = row.querySelector('.t1');
+  assert.equal(t1.childNodes.length, 1);
+  assert.equal(t1.childNodes[0].nodeType, 3); // テキストノード
+  assert.equal(globalThis.__pwned, undefined);
+  assert.equal(doc.querySelectorAll('img').length, 0); // デモは画像も作らない
+  const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === evil);
+  assert.equal(saved.candidates.length, 3);
+  assert.equal(saved.video.id, saved.candidates[0].id);
+  await wait(320);
+
+  // 曲を開く → ほかの動画にする → 3 本目
+  row.querySelector('.row-content').click();
+  await wait(5);
+  const songSheet = topSheet();
+  assert.equal(songSheet.querySelector('.nav-title').textContent, evil);
+  const other = songSheet.querySelectorAll('.cell-btn').find((b) => b.textContent.startsWith('ほかの動画にする'));
+  assert.equal(other.textContent, 'ほかの動画にする（候補 3 本）');
+  other.click();
+  const cands = topSheet().querySelectorAll('.cand');
+  assert.equal(cands.length, 3);
+  cands[2].click();
+  await wait(5);
+  let now = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === evil);
+  assert.equal(now.video.id, saved.candidates[2].id);
+
+  // URL 3 形式で差し替え
+  for (const [url, id] of [['https://www.youtube.com/watch?v=AbCdEfGhIj1', 'AbCdEfGhIj1'], ['https://youtu.be/AbCdEfGhIj2', 'AbCdEfGhIj2'], ['https://youtube.com/shorts/AbCdEfGhIj3', 'AbCdEfGhIj3']]) {
+    songSheet.querySelectorAll('.cell-btn').find((b) => b.textContent.startsWith('ほかの動画にする')).click();
+    const cs = topSheet();
+    const urlInput = cs.querySelectorAll('.field-input')[0];
+    urlInput.value = url;
+    cs.querySelectorAll('.cell-btn').find((b) => b.textContent === '差し替える').click();
+    await wait(5);
+    now = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === evil);
+    assert.equal(now.video.id, id, url);
+  }
+  await closeAllSheets();
+});
+
+test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わり、閉じて開き直すと速さ・反転・区間が戻る', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  clickStage('practicing');
+  const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Paper Planes Again');
+  row.querySelector('.row-content').click();
+  await wait(5);
+  let sheet = topSheet();
+  let { player } = globalThis.__danceDemo;
+  assert.equal(player.kind, 'fake');
+  const btn = (pred) => sheet.querySelectorAll('button').find(pred);
+  btn((b) => b.getAttribute('aria-label') === '5 秒送る').click();
+  btn((b) => b.getAttribute('aria-label') === '5 秒送る').click();
+  btn((b) => b.getAttribute('aria-label') === '5 秒戻す').click();
+  assert.equal(Math.round(player.getCurrentTime()), 5);
+  btn((b) => b.getAttribute('aria-label') === '再生').click();
+  assert.equal(player.isPlaying(), true);
+  for (const r of ['0.5', '0.75', '1', '1.25', '0.75']) {
+    btn((b) => b.dataset.rate === r).click();
+    assert.equal(player.getRate(), Number(r));
+  }
+  btn((b) => b.getAttribute('aria-label') === '左右反転（鏡）').click();
+  assert.equal(player.getMirror(), true);
+  player.seekTo(10);
+  btn((b) => b.textContent.startsWith('ここから')).click();
+  player.seekTo(20);
+  btn((b) => b.textContent.startsWith('ここまで')).click();
+  btn((b) => b.getAttribute('aria-label') === '区間をくり返す').click();
+  await wait(300); // 更新の間隔
+  assert.equal(sheet.querySelector('.loop-label').textContent, 'くり返し 0:10–0:20');
+  assert.equal(sheet.querySelector('.loop-bar').hidden, false);
+  assert.equal(btn((b) => b.getAttribute('aria-label') === '区間をくり返す').getAttribute('aria-checked'), 'true');
+  player.seekTo(21);
+  await wait(300);
+  assert.ok(player.getCurrentTime() < 20.5 && player.getCurrentTime() >= 10, '終わりを過ぎたら始めへ');
+  await closeAllSheets();
+
+  await boot({ storage }); // 開き直す（再読み込みしてから）
+  clickStage('practicing');
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Paper Planes Again').querySelector('.row-content').click();
+  await wait(5);
+  sheet = topSheet();
+  ({ player } = globalThis.__danceDemo);
+  assert.equal(player.getRate(), 0.75);
+  assert.equal(player.getMirror(), true);
+  await wait(300);
+  assert.equal(sheet.querySelector('.loop-label').textContent, 'くり返し 0:10–0:20');
+  assert.equal(sheet.querySelectorAll('.seg-item').find((b) => b.dataset.rate === '0.75').classList.contains('on'), true);
+  await closeAllSheets();
+});
+
+test('デモ: 動画のない曲は「振り動画を探す」を押したときだけ探す', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  clickStage('next');
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Blue Hour').querySelector('.row-content').click();
+  await wait(5);
+  const sheet = topSheet();
+  const blue = () => JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === 'Blue Hour');
+  await wait(500);
+  assert.equal(blue().video, null, '開いただけでは探さない');
+  sheet.querySelectorAll('button').find((b) => b.textContent === '振り動画を探す').click();
+  await wait(600);
+  assert.ok(blue().video);
+  assert.ok(sheet.querySelector('.video-frame'));
+  await closeAllSheets();
+});
+
+test('削除は確かめの表示を出してから', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  clickStage('want');
+  const row = $$('.swipe')[0];
+  const title = row.querySelector('.t1').textContent;
+  swipe(row, -150);
+  row.querySelector('.act-del').click();
+  const alert = $('.alert');
+  assert.equal(alert.querySelector('b').textContent, `「${title}」を削除しますか？`);
+  assert.ok(rowTitles().includes(title), 'まだ消えていない');
+  alert.querySelectorAll('.alert-btn').find((b) => b.textContent === '削除').click();
+  assert.ok(!rowTitles().includes(title));
+});
+
+test('localStorage が例外を投げても画面が出て、「保存できません」と出る', async () => {
+  await boot({ search: '', storageThrows: true });
+  assert.equal($('#banner').hidden, false);
+  assert.match($('#banner').textContent, /保存できません/);
+  assert.equal($$('#stage-seg .seg-item').length, 5);
+  assert.equal($('#empty-note').hidden, false);
+  // デモの ?nostorage=1 でも同じ（Claude が Chrome で見る用）
+  await boot({ search: '?demo=1&nostorage=1' });
+  assert.equal($('#banner').hidden, false);
+  assert.deepEqual(segCounts(), [3, 3, 2, 2, 2]);
+});
+
+test('本番の形: キーがないと曲は足され、案内の文が出る', async () => {
+  const storage = memoryStorage();
+  await boot({ search: '', storage });
+  assert.equal(storage.getItem(API_KEY_STORAGE_KEY), null);
+  $('#add-button').click();
+  const sheet = topSheet();
+  const f = sheet.querySelectorAll('.field-input');
+  f[0].value = 'Real Song';
+  f[0].dispatchEvent(new FakeEvent('input'));
+  sheet.querySelector('.sheet-nav').children[2].click();
+  await wait(10);
+  assert.ok(rowTitles().includes('Real Song'));
+  assert.equal($('#toast').textContent, '設定に YouTube の API キーを入れると、振り動画を自動で探せます');
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs.length, 1);
+  await closeAllSheets();
+});
+
+test('設定: キーを入れると伏せ字で出て、書き出しには入らない', async () => {
+  const storage = memoryStorage();
+  await boot({ search: '', storage });
+  $('#settings-button').click();
+  let sheet = topSheet();
+  const input = sheet.querySelectorAll('.field-input')[0];
+  assert.equal(input.getAttribute('type'), 'password');
+  input.value = 'AIzaSyFAKEFAKEFAKE9876';
+  sheet.querySelectorAll('.cell-btn').find((b) => b.textContent === 'キーを保存').click();
+  assert.equal(storage.getItem(API_KEY_STORAGE_KEY), 'AIzaSyFAKEFAKEFAKE9876');
+  assert.ok(sheet.textContent.includes('AIza••••••••9876'));
+  assert.ok(!sheet.textContent.includes('AIzaSyFAKEFAKEFAKE9876'));
+  // 書き出し（ダウンロードの形）の中身を捕まえる
+  let exported = null;
+  globalThis.Blob = class { constructor(parts) { exported = parts.join(''); } };
+  globalThis.URL.createObjectURL = () => 'blob:x';
+  globalThis.URL.revokeObjectURL = () => {};
+  sheet.querySelectorAll('.cell-btn').find((b) => b.textContent === '書き出す').click();
+  await wait(10);
+  assert.ok(exported);
+  assert.ok(!exported.includes('AIzaSyFAKEFAKEFAKE9876'));
+  assert.equal(JSON.parse(exported).version, 1);
+  await closeAllSheets();
+});
+
+// ---------- 修正 1 回目（点検で再現したもの） ----------
+
+function delayedSearchFetch(ms, counter) {
+  return function (url) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Can only call Window.fetch on instances of Window');
+    counter.n += 1;
+    const id = `CCCCCCCCCC${counter.n}`;
+    return new Promise((r) => setTimeout(() => r({ status: 200, ok: true, json: async () => ({ items: [{ id: { videoId: id }, snippet: { title: 't', channelTitle: 'c' } }] }) }), ms));
+  };
+}
+
+async function addViaSheet(title) {
+  $('#add-button').click();
+  const sheet = topSheet();
+  const f = sheet.querySelectorAll('.field-input');
+  f[0].value = title;
+  f[0].dispatchEvent(new FakeEvent('input'));
+  return { sheet, btn: sheet.querySelector('.sheet-nav').children[2] };
+}
+
+test('修正1: 「追加」を素早く 2 回押しても 1 曲だけ入り、検索も 1 回', async () => {
+  const storage = memoryStorage();
+  storage.setItem(API_KEY_STORAGE_KEY, 'AIzaFAKE');
+  const counter = { n: 0 };
+  await boot({ search: '', storage, fetch: delayedSearchFetch(50, counter) });
+  const { btn } = await addViaSheet('Double Tap');
+  const wrap = topSheet();
+  btn.click();
+  await wait(100); // 閉じかけ（300ms）の途中
+  assert.equal(btn.disabled, true);
+  assert.ok(wrap.classList.contains('closing'));
+  btn.disabled = false; // 押せたとしても 2 回目は送らない
+  btn.click();
+  await wait(400);
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs.filter((s) => s.title === 'Double Tap').length, 1);
+  assert.equal(counter.n, 1);
+  assert.match(readFileSync(new URL('../styles.css', import.meta.url), 'utf8'), /\.sheet-wrap\.closing \{[^}]*pointer-events: none/);
+});
+
+test('修正2: 自動の検索中に開いた曲は「探しています…」で押せず、終わると描き直される', async () => {
+  const storage = memoryStorage();
+  storage.setItem(API_KEY_STORAGE_KEY, 'AIzaFAKE');
+  const counter = { n: 0 };
+  await boot({ search: '', storage, fetch: delayedSearchFetch(300, counter) });
+  const { btn } = await addViaSheet('Race');
+  btn.click();
+  await wait(20);
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Race').querySelector('.row-content').click();
+  await wait(5);
+  const ss = topSheet();
+  const finding = ss.querySelectorAll('button').find((b) => b.classList.contains('pill-btn'));
+  assert.equal(finding.textContent, '探しています…');
+  assert.equal(finding.disabled, true);
+  finding.disabled = false; // 押せたとしても 2 回目は走らない
+  finding.click();
+  await wait(600);
+  assert.equal(counter.n, 1);
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs[0].video.id, 'CCCCCCCCCC1');
+  assert.ok(ss.querySelector('.video-frame'), '開いているシートが描き直されて動画が出る');
+  assert.ok(!ss.textContent.includes('振り動画がまだありません'));
+  await closeAllSheets();
+});
+
+test('修正3: 横に少し動かして戻した行・開いた行のあとでも、次のタップで曲が開く', async () => {
+  await boot();
+  clickStage('next');
+  const row = $$('.swipe')[0];
+  const c = row.querySelector('.row-content');
+  // 少しだけ横に動かして離す（開かない）。iPhone はこのあと click を出さない
+  c.dispatchEvent(new FakeEvent('pointerdown', { clientX: 200, clientY: 10, pointerId: 1, button: 0 }));
+  c.dispatchEvent(new FakeEvent('pointermove', { clientX: 180, clientY: 10, pointerId: 1 }));
+  c.dispatchEvent(new FakeEvent('pointerup', { clientX: 180, clientY: 10, pointerId: 1 }));
+  assert.ok(!row.classList.contains('is-open'));
+  // 次の本当のタップ
+  c.dispatchEvent(new FakeEvent('pointerdown', { clientX: 200, clientY: 10, pointerId: 2, button: 0 }));
+  c.dispatchEvent(new FakeEvent('pointerup', { clientX: 200, clientY: 10, pointerId: 2 }));
+  c.click();
+  await wait(5);
+  assert.equal($$('.sheet-wrap').length, 1);
+  await closeAllSheets();
+  // 開いた行: 次のタップは閉じるだけ、その次のタップで開く
+  swipe(row, -150);
+  assert.ok(row.classList.contains('is-open'));
+  c.dispatchEvent(new FakeEvent('pointerdown', { clientX: 100, clientY: 10, pointerId: 3, button: 0 }));
+  c.dispatchEvent(new FakeEvent('pointerup', { clientX: 100, clientY: 10, pointerId: 3 }));
+  c.click();
+  assert.ok(!row.classList.contains('is-open'));
+  assert.equal($$('.sheet-wrap').length, 0);
+  c.dispatchEvent(new FakeEvent('pointerdown', { clientX: 100, clientY: 10, pointerId: 4, button: 0 }));
+  c.dispatchEvent(new FakeEvent('pointerup', { clientX: 100, clientY: 10, pointerId: 4 }));
+  c.click();
+  await wait(5);
+  assert.equal($$('.sheet-wrap').length, 1);
+  await closeAllSheets();
+});
+
+test('修正4: 置き換えの保存が容量不足なら成功と言わず、元のまま。あとで保存が通れば帯が消える', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [{ id: 'm', title: 'Mine', stage: 'want' }] }));
+  const origSet = storage.setItem;
+  storage.setItem = (k, v) => {
+    if (String(v).length > 5000) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
+    origSet(k, v);
+  };
+  await boot({ search: '', storage });
+  assert.equal($('#banner').hidden, true);
+  const big = { songs: Array.from({ length: 100 }, (_, i) => ({ title: `Song ${i}`, stage: 'want' })) };
+  const input = $('#import-input');
+  input.files = [{ text: async () => JSON.stringify(big) }];
+  input.dispatchEvent(new FakeEvent('change', { target: input }));
+  await wait(10);
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '置き換える').click();
+  assert.match($('#toast').textContent, /保存できませんでした（容量が足りない可能性）/);
+  assert.ok(!/置き換えました/.test($('#toast').textContent));
+  assert.equal($('#banner').hidden, false);
+  assert.match($('#banner').textContent, /容量/);
+  assert.ok(!/プライベートブラウズ/.test($('#banner').textContent));
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.map((s) => s.title), ['Mine']);
+  clickStage('want');
+  assert.deepEqual(rowTitles(), ['Mine'], '画面も元のまま');
+  // 小さい変更の保存が通れば帯は消える
+  const { btn } = await addViaSheet('Small');
+  btn.click();
+  await wait(20);
+  assert.equal($('#banner').hidden, true);
+  await closeAllSheets();
+});

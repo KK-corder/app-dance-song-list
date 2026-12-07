@@ -1,0 +1,9 @@
+{
+  "name": "dance-song-list",
+  "private": true,
+  "type": "module",
+  "description": "依存なし。ES モジュールを node --test で読むためだけのファイル",
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}

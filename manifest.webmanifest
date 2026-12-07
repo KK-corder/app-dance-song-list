@@ -1,0 +1,15 @@
+{
+  "name": "曲リスト",
+  "short_name": "曲リスト",
+  "description": "ダンスの練習曲を段階ごとに管理し、振り動画を練習用に再生する",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F2F2F7",
+  "theme_color": "#F2F2F7",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

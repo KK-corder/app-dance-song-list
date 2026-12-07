@@ -1,0 +1,885 @@
+// 画面。外から来た文字（曲名・動画の題・チャンネル）は全部 textContent／テキストノードで入れる（HTML として解釈させる書き方を使わない）
+import {
+  STAGES, RATES, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
+  stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
+  setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, normalizePostUrl,
+  buildExport, exportFileName, parseImport, applyImport, formatTime,
+} from './model.js';
+import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
+import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
+import { addSongAndSearch, findVideo, chooseVideo } from './actions.js';
+import { createPractice } from './practice.js';
+import { createFakePlayer, createYouTubePlayer } from './player.js';
+import { classifyGesture, settleSwipe, clampSwipe, dropIndex } from './gesture.js';
+import { demoSongs, fakeSearch, demoDuration } from './demo.js';
+
+const params = new URLSearchParams(location.search);
+const DEMO = params.get('demo') === '1';
+const NO_STORAGE = params.get('nostorage') === '1'; // 「保存できない」ときの画面を確かめる用
+
+const storage = NO_STORAGE ? brokenStorage : safeLocalStorage(window);
+const store = createStore({
+  storage,
+  key: DEMO ? DEMO_STORAGE_KEY : STORAGE_KEY,
+  // デモは本物のキーを読まない
+  apiKeyKey: DEMO ? 'dance-song-list-demo-youtube-key' : API_KEY_STORAGE_KEY,
+});
+
+const state = { songs: [], stage: 'next', query: '', editing: false, storageOk: true };
+
+const search = DEMO
+  ? (song) => fakeSearch(song)
+  : (song) => searchVideos({ key: store.getApiKey(), title: song.title, artist: song.artist });
+
+// ---------- 小さな道具 ----------
+
+function el(tag, props = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'hidden') n[k] = v;
+    else n.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c)); // 文字はテキストノードになる
+  }
+  return n;
+}
+
+function hue(s) {
+  let h = 0;
+  for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+function thumbEl(video, cls = 'thumb') {
+  const box = el('div', { class: cls, 'aria-hidden': 'true' });
+  if (!video) { box.classList.add('empty'); return box; }
+  if (DEMO) {
+    // デモは外の画像を読まない
+    box.style.background = `linear-gradient(135deg, hsl(${hue(video.id)} 55% 58%), hsl(${(hue(video.id) + 40) % 360} 45% 38%))`;
+    box.append('▶︎');
+    return box;
+  }
+  const img = el('img', { alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => { img.remove(); box.classList.add('empty'); });
+  img.src = thumbnailUrl(video.id);
+  box.append(img);
+  return box;
+}
+
+let toastTimer = null;
+function toast(message) {
+  const t = document.getElementById('toast');
+  t.textContent = message;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3800);
+}
+
+const QUOTA_MESSAGE = '保存できませんでした（容量が足りない可能性）';
+
+function setStorageOk(ok, reason = 'unavailable') {
+  state.storageOk = ok;
+  const b = document.getElementById('banner');
+  b.hidden = ok;
+  if (ok) b.textContent = '';
+  else if (reason === 'quota') b.textContent = `${QUOTA_MESSAGE}。最後の変更は端末に残っていません。曲を減らすか、書き出してから整理してください`;
+  else b.textContent = '保存できません。このまま使えますが、閉じると変更が消えます（プライベートブラウズなどでは保存できません）';
+}
+
+// 保存が通れば帯を消し、失敗すれば理由に合わせた帯を出す
+function persist() {
+  const ok = store.save(state.songs);
+  if (ok) { if (!state.storageOk) setStorageOk(true); } else setStorageOk(false, store.lastSaveError());
+  return ok;
+}
+
+// 曲ごとの「振り動画を探している最中」と、開いている曲のシートの描き直し
+const searching = new Set();
+const openSongViews = new Map();
+function refreshSongView(id) {
+  const refresh = openSongViews.get(id);
+  if (refresh) refresh();
+}
+
+// ---------- シートと確かめの表示 ----------
+
+const layer = () => document.getElementById('layer');
+const openSheets = [];
+
+function openSheet({ title, left, right, body, onClose, className = '' }) {
+  const titleEl = el('b', { class: 'nav-title', text: title });
+  const leftBtn = left ? el('button', { class: 'nav-btn', type: 'button', onclick: () => left.onClick() }, left.label) : el('span');
+  const rightBtn = right
+    ? el('button', { class: `nav-btn ${right.bold ? 'bold' : ''}`, type: 'button', disabled: right.disabled, onclick: () => right.onClick() }, right.label)
+    : el('span');
+  const sheet = el('div', { class: `sheet ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    el('div', { class: 'grab', 'aria-hidden': 'true' }),
+    el('div', { class: 'nav sheet-nav' }, leftBtn, titleEl, rightBtn),
+    el('div', { class: 'sheet-body' }, body));
+  const wrap = el('div', { class: 'sheet-wrap' }, el('div', { class: 'backdrop', onclick: () => api.close() }), sheet);
+  layer().append(wrap);
+  document.documentElement.classList.add('sheet-open');
+  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
+  let closed = false;
+  const api = {
+    wrap, titleEl, rightBtn, sheet,
+    close() {
+      if (closed) return;
+      closed = true;
+      if (onClose) onClose();
+      wrap.classList.remove('open');
+      wrap.classList.add('closing'); // 閉じかけの間は押せない
+      const i = openSheets.indexOf(api);
+      if (i >= 0) openSheets.splice(i, 1);
+      if (!openSheets.length) document.documentElement.classList.remove('sheet-open');
+      setTimeout(() => wrap.remove(), 300);
+    },
+  };
+  openSheets.push(api);
+  return api;
+}
+
+function openAlert({ title, message, buttons }) {
+  let wrap;
+  const close = () => wrap.remove();
+  const box = el('div', { class: 'alert', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title },
+    el('div', { class: 'alert-text' }, el('b', { text: title }), message ? el('p', { text: message }) : null),
+    el('div', { class: `alert-btns ${buttons.length > 2 ? 'stack' : ''}` },
+      buttons.map((b) => el('button', {
+        type: 'button',
+        class: `alert-btn ${b.style || ''}`,
+        onclick: () => { close(); if (b.onClick) b.onClick(); },
+      }, b.label))));
+  wrap = el('div', { class: 'alert-wrap' }, box);
+  layer().append(wrap);
+  const first = box.querySelector('.alert-btn');
+  if (first) first.focus();
+}
+
+function confirmDelete(song, after) {
+  openAlert({
+    title: `「${song.title}」を削除しますか？`,
+    message: 'この操作は取り消せません',
+    buttons: [
+      { label: 'キャンセル', style: 'cancel' },
+      {
+        label: '削除', style: 'destructive', onClick: () => {
+          state.songs = removeSong(state.songs, song.id);
+          persist();
+          renderList();
+          if (after) after();
+        },
+      },
+    ],
+  });
+}
+
+// ---------- 一覧 ----------
+
+function subtitle(song) {
+  if (song.parts) return song.parts;
+  if (song.tags.length) return song.tags.join(' · ');
+  if (song.artist) return song.artist;
+  return song.video ? '' : '振り動画なし';
+}
+
+function closeOpenRows(except) {
+  document.querySelectorAll('.swipe.is-open').forEach((w) => {
+    if (w !== except) setRowOffset(w, 0, null);
+  });
+}
+
+function setRowOffset(wrap, offset, open) {
+  const content = wrap.querySelector('.row-content');
+  content.style.transform = offset ? `translateX(${offset}px)` : '';
+  wrap.classList.toggle('is-open', !!open);
+  wrap.classList.toggle('reveal-left', offset > 0);
+  wrap.classList.toggle('reveal-right', offset < 0);
+  wrap.dataset.offset = String(offset);
+}
+
+function moveRow(id, dir) {
+  const song = state.songs.find((s) => s.id === id);
+  const target = song && (dir > 0 ? nextStage(song.stage) : prevStage(song.stage));
+  state.songs = moveStage(state.songs, id, dir);
+  persist();
+  renderList();
+  if (song && target) toast(`「${song.title}」を${stageLabel(target)}へ`);
+}
+
+function rowEl(song, rows) {
+  const prev = prevStage(song.stage);
+  const next = nextStage(song.stage);
+  const widths = { leftWidth: prev ? 92 : 0, rightWidth: (next ? 92 : 0) + 80 };
+  const wrap = el('div', { class: 'swipe', 'data-id': song.id });
+
+  const leftActs = el('div', { class: 'acts acts-left', 'aria-hidden': 'true' },
+    prev ? el('button', { class: 'act act-prev', type: 'button', tabindex: '-1', onclick: () => moveRow(song.id, -1) }, '前の段階へ', el('small', { text: stageLabel(prev) })) : null);
+  const rightActs = el('div', { class: 'acts acts-right', 'aria-hidden': 'true' },
+    next ? el('button', { class: 'act act-next', type: 'button', tabindex: '-1', onclick: () => moveRow(song.id, 1) }, '次の段階へ', el('small', { text: stageLabel(next) })) : null,
+    el('button', { class: 'act act-del', type: 'button', tabindex: '-1', onclick: () => confirmDelete(song) }, '削除'));
+
+  const handle = el('span', { class: 'handle', 'aria-label': '並べ替え', role: 'button' }, '≡');
+  const content = el('div', { class: 'cell row-content', role: 'button', tabindex: '0', 'aria-label': song.title },
+    thumbEl(song.video),
+    el('div', { class: 'texts' },
+      el('div', { class: 't1', text: song.title }),
+      subtitle(song) ? el('div', { class: 't2', text: subtitle(song) }) : null),
+    state.editing ? handle : el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
+  wrap.append(leftActs, rightActs, content);
+
+  // --- 横のスワイプ ---
+  let start = null;
+  let mode = 'pending';
+  let lastDx = 0;
+  // 横に動かした直後の click だけを消す（iPhone は指を動かした後に click を出さないので、次の pointerdown と時刻で印を消す）
+  let suppressUntil = 0;
+  content.addEventListener('pointerdown', (e) => {
+    suppressUntil = 0;
+    if (state.editing || (e.button !== undefined && e.button > 0)) return;
+    start = { x: e.clientX, y: e.clientY, base: Number(wrap.dataset.offset || 0), id: e.pointerId };
+    mode = 'pending';
+    lastDx = start.base;
+  });
+  content.addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (mode === 'pending') {
+      mode = classifyGesture(dx, dy);
+      if (mode === 'horizontal') {
+        try { content.setPointerCapture(e.pointerId); } catch { /* なくても動く */ }
+        closeOpenRows(wrap);
+        content.classList.add('dragging');
+      } else if (mode === 'vertical') {
+        start = null;
+        return;
+      }
+    }
+    if (mode === 'horizontal') {
+      e.preventDefault();
+      lastDx = clampSwipe(start.base + dx, widths);
+      setRowOffset(wrap, lastDx, false);
+    }
+  });
+  const finish = () => {
+    if (start && mode === 'horizontal') {
+      content.classList.remove('dragging');
+      const s = settleSwipe(lastDx, widths);
+      setRowOffset(wrap, s.offset, s.open);
+      suppressUntil = Date.now() + 500;
+    }
+    start = null;
+  };
+  content.addEventListener('pointerup', finish);
+  content.addEventListener('pointercancel', finish);
+  const activate = () => {
+    if (suppressUntil) {
+      const suppressed = Date.now() < suppressUntil;
+      suppressUntil = 0;
+      if (suppressed) return;
+    }
+    if (state.editing) return;
+    if (wrap.classList.contains('is-open')) { setRowOffset(wrap, 0, null); return; }
+    if (document.querySelector('.swipe.is-open')) { closeOpenRows(); return; }
+    openSong(song.id);
+  };
+  content.addEventListener('click', activate);
+  content.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); } });
+
+  // --- 編集のときの並べ替え（≡ を掴んでドラッグ） ---
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const list = wrap.parentElement;
+    const all = [...list.children];
+    const from = all.indexOf(wrap);
+    const h = wrap.offsetHeight;
+    const y0 = e.clientY;
+    let to = from;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* なくても動く */ }
+    wrap.classList.add('lifting');
+    const move = (ev) => {
+      const dy = ev.clientY - y0;
+      wrap.style.transform = `translateY(${dy}px)`;
+      to = dropIndex(from, dy, h, all.length);
+      all.forEach((r, i) => {
+        if (r === wrap) return;
+        let shift = 0;
+        if (from < to && i > from && i <= to) shift = -h;
+        else if (from > to && i >= to && i < from) shift = h;
+        r.style.transform = shift ? `translateY(${shift}px)` : '';
+      });
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      all.forEach((r) => { r.style.transform = ''; });
+      wrap.classList.remove('lifting');
+      if (to !== from) {
+        // 絞り込み中でも、行の id で段階全体の中の位置に直して並べ替える
+        const full = songsInStage(state.songs, state.stage).map((s) => s.id);
+        const fromFull = full.indexOf(rows[from].id);
+        const toFull = full.indexOf(rows[to].id);
+        state.songs = reorderInStage(state.songs, state.stage, fromFull, toFull);
+        persist();
+      }
+      renderList();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+
+  return wrap;
+}
+
+function renderList() {
+  const counts = countByStage(state.songs, state.query);
+  const seg = document.getElementById('stage-seg');
+  seg.textContent = '';
+  for (const s of STAGES) {
+    seg.append(el('button', {
+      type: 'button',
+      class: `seg-item ${s.id === state.stage ? 'on' : ''}`,
+      'aria-pressed': s.id === state.stage ? 'true' : 'false',
+      'data-stage': s.id,
+      onclick: () => { state.stage = s.id; renderList(); },
+    }, el('span', { class: 'seg-label', text: s.label }), el('span', { class: 'seg-count', text: String(counts[s.id]) })));
+  }
+
+  const rows = songsInStage(state.songs, state.stage).filter((s) => matchesQuery(s, state.query));
+  document.getElementById('section-head').textContent = `${stageLabel(state.stage)} · ${rows.length} 曲`;
+  const list = document.getElementById('song-list');
+  list.textContent = '';
+  list.hidden = rows.length === 0;
+  rows.forEach((s) => list.append(rowEl(s, rows)));
+  const empty = document.getElementById('empty-note');
+  empty.hidden = rows.length > 0;
+  empty.textContent = state.query ? '見つかりません' : `${stageLabel(state.stage)}の曲はありません`;
+  document.getElementById('list-hint').textContent = rows.length === 0 ? ''
+    : state.editing ? '≡ を掴んで上下に動かすと並べ替えられます'
+      : '左にスワイプで次の段階へ · 右にスワイプで前の段階へ';
+  const editBtn = document.getElementById('edit-button');
+  editBtn.textContent = state.editing ? '完了' : '編集';
+  editBtn.classList.toggle('bold', state.editing);
+}
+
+// ---------- 曲を足す ----------
+
+function fieldCell(label, input) {
+  return el('label', { class: 'cell field' }, el('span', { class: 'field-label', text: label }), input);
+}
+
+function stageSelect(value) {
+  return el('select', { class: 'field-input' }, STAGES.map((s) => el('option', { value: s.id, selected: s.id === value ? true : undefined }, s.label)));
+}
+
+function openAdd() {
+  const title = el('input', { class: 'field-input', type: 'text', placeholder: '必須', autocomplete: 'off', enterkeyhint: 'next' });
+  const artist = el('input', { class: 'field-input', type: 'text', placeholder: '任意', autocomplete: 'off' });
+  const stage = stageSelect('want');
+  const tags = el('input', { class: 'field-input', type: 'text', placeholder: 'スタジオ、Choreo', autocomplete: 'off' });
+  const parts = el('input', { class: 'field-input', type: 'text', placeholder: 'A・B・1サビ', autocomplete: 'off' });
+  const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
+  const body = el('div', {},
+    el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist)),
+    el('div', { class: 'list' }, fieldCell('段階', stage), fieldCell('タグ', tags), fieldCell('やるパート', parts)),
+    el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
+    el('p', { class: 'footnote', text: DEMO ? 'デモでは作り物の検索で振り動画を付けます' : 'API キーが設定されていれば、「曲名 アーティスト choreography」で振り動画を探して付けます' }));
+  const sheet = openSheet({
+    title: '曲を追加',
+    left: { label: 'キャンセル', onClick: () => sheet.close() },
+    right: { label: '追加', bold: true, disabled: true, onClick: () => submit() },
+    body,
+  });
+  let submitted = false; // 1 回目で締める（閉じかけのシートの 2 回目を受けない）
+  title.addEventListener('input', () => { sheet.rightBtn.disabled = submitted || !title.value.trim(); });
+  setTimeout(() => title.focus(), 50);
+
+  async function submit() {
+    if (submitted || !title.value.trim()) return;
+    submitted = true;
+    sheet.rightBtn.disabled = true;
+    const input = { title: title.value, artist: artist.value, stage: stage.value, tags: parseTags(tags.value), parts: parts.value, note: note.value };
+    sheet.close();
+    let addedId = null;
+    const r = await addSongAndSearch(state, input, {
+      search,
+      save: () => persist(),
+      onAdded: (song) => {
+        addedId = song.id;
+        searching.add(song.id);
+        state.stage = song.stage;
+        state.query = '';
+        document.getElementById('search-input').value = '';
+        renderList();
+        if (DEMO || store.getApiKey()) toast('振り動画を探しています…');
+      },
+    });
+    if (addedId) {
+      searching.delete(addedId);
+      refreshSongView(addedId);
+    }
+    renderList();
+    if (r.message) toast(r.message);
+    else if (r.song && r.song.video) toast(`「${r.song.title}」に振り動画を付けました`);
+  }
+}
+
+// ---------- 曲（再生と詳細） ----------
+
+function openSong(id) {
+  const get = () => state.songs.find((s) => s.id === id);
+  const first = get();
+  if (!first) return;
+
+  let player = null;
+  let practice = null;
+  let timer = null;
+  let scrubbing = false;
+
+  const videoBox = el('div', { class: 'video' });
+  const controls = el('div', { class: 'player-ctrls' });
+  const videoCells = el('div', { class: 'list' });
+  const details = el('div', {});
+  const body = el('div', {}, videoBox, controls, videoCells, details,
+    el('div', { class: 'list' }, el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => confirmDelete(get(), () => sheet.close()) }, '曲を削除')));
+
+  const sheet = openSheet({
+    title: first.title,
+    left: { label: '閉じる', onClick: () => sheet.close() },
+    body,
+    className: 'song-sheet',
+    onClose: () => { teardown(); if (openSongViews.get(id) === refreshView) openSongViews.delete(id); },
+  });
+
+  // 検索が終わったときに呼ばれる。動画の所が空なら描き直し、そうでなければ候補の数だけ直す
+  function refreshView() {
+    if (!sheet.wrap.isConnected) return;
+    if (videoBox.classList.contains('is-empty')) mountVideo();
+    else renderVideoCells();
+  }
+  openSongViews.set(id, refreshView);
+
+  function teardown() {
+    clearInterval(timer);
+    timer = null;
+    if (player) player.destroy();
+    player = null;
+    practice = null;
+  }
+
+  function save(patch) {
+    state.songs = updateSong(state.songs, id, patch);
+    persist();
+    renderList();
+  }
+
+  function showVideoError(message) {
+    const over = el('div', { class: 'video-error' },
+      el('p', { text: message }),
+      el('button', { type: 'button', class: 'link-btn', onclick: () => openCandidates(id, mountVideo) }, 'ほかの動画にする'));
+    videoBox.append(over);
+  }
+
+  function emptyVideo() {
+    const busy = searching.has(id);
+    const findBtn = el('button', { type: 'button', class: 'pill-btn', disabled: busy }, busy ? '探しています…' : '振り動画を探す');
+    findBtn.addEventListener('click', async () => {
+      if (searching.has(id)) return; // 同じ曲を 2 回探さない
+      searching.add(id);
+      findBtn.disabled = true;
+      findBtn.textContent = '探しています…';
+      let r;
+      try {
+        r = await findVideo(state, id, { search, save: () => persist() });
+      } finally {
+        searching.delete(id);
+      }
+      renderList();
+      refreshSongView(id);
+      if (!r.ok && r.message) toast(r.message);
+    });
+    return el('div', { class: 'video-empty' },
+      el('p', { text: '振り動画がまだありません' }),
+      findBtn,
+      el('button', { type: 'button', class: 'link-btn', onclick: () => openCandidates(id, mountVideo) }, 'YouTube の URL を貼る'));
+  }
+
+  function mountVideo() {
+    teardown();
+    videoBox.textContent = '';
+    controls.textContent = '';
+    const song = get();
+    renderVideoCells();
+    if (!song) return;
+    if (!song.video) {
+      videoBox.classList.add('is-empty');
+      videoBox.append(emptyVideo());
+      controls.hidden = true;
+      return;
+    }
+    videoBox.classList.remove('is-empty');
+    const frame = el('div', { class: 'video-frame' });
+    videoBox.append(frame);
+    if (DEMO) {
+      player = createFakePlayer({ container: frame, duration: demoDuration(song.video.id) });
+    } else {
+      player = createYouTubePlayer({
+        container: frame,
+        videoId: song.video.id,
+        onReady: () => { if (practice) practice.apply(); update(); },
+        onError: (code) => showVideoError(playerErrorMessage(code)),
+        onLoadFailed: () => showVideoError('動画を読み込めませんでした。通信を確かめてください。'),
+      });
+    }
+    practice = createPractice({ player, song, onChange: save });
+    if (DEMO) practice.apply();
+    window.__danceDemo = DEMO ? { player, practice } : undefined;
+    buildControls();
+    controls.hidden = false;
+    timer = setInterval(() => { if (practice) { practice.tick(); update(); } }, 250);
+  }
+
+  // 位置のバー・時刻・ボタン
+  let ui = null;
+  function buildControls() {
+    const range = el('input', { type: 'range', class: 'scrub-range', min: '0', max: '100', step: '0.1', value: '0', 'aria-label': '再生位置' });
+    range.addEventListener('input', () => { scrubbing = true; ui.cur.textContent = formatTime(Number(range.value)); });
+    range.addEventListener('change', () => { if (player) player.seekTo(Number(range.value)); scrubbing = false; update(); });
+    const loopBar = el('div', { class: 'loop-bar', hidden: true });
+    const played = el('div', { class: 'scrub-played' });
+    const cur = el('span', { text: '0:00' });
+    const loopLabel = el('span', { class: 'loop-label' });
+    const dur = el('span', { text: '0:00' });
+    const playBtn = el('button', { type: 'button', class: 'play', 'aria-label': '再生', onclick: () => { practice.togglePlay(); update(); } }, '▶︎');
+    const rateBtns = RATES.map((r) => el('button', {
+      type: 'button', class: 'seg-item', 'data-rate': String(r),
+      onclick: () => { if (practice.setRate(r)) update(); },
+    }, el('span', { class: 'seg-label', text: String(r) })));
+    const mirrorSw = el('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '左右反転（鏡）', onclick: () => { practice.setMirror(!practice.mirror); update(); } });
+    const loopSw = el('button', {
+      type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '区間をくり返す',
+      onclick: () => { const r = practice.setLoopOn(!(practice.loop && practice.loop.on)); if (!r.ok) toast(r.message); update(); },
+    });
+    const markStart = el('button', { type: 'button', class: 'mark-btn', onclick: () => { const r = practice.mark('start'); if (r.message) toast(r.message); update(); } });
+    const markEnd = el('button', { type: 'button', class: 'mark-btn', onclick: () => { const r = practice.mark('end'); if (r.message) toast(r.message); update(); } });
+    controls.append(
+      el('div', { class: 'scrub' }, el('div', { class: 'scrub-track' }, played, loopBar), range),
+      el('div', { class: 'times' }, cur, loopLabel, dur),
+      el('div', { class: 'ctrls' },
+        el('button', { type: 'button', class: 'skip', 'aria-label': '5 秒戻す', onclick: () => { practice.back(); update(); } }, el('i', { text: '↺' }), '5秒'),
+        playBtn,
+        el('button', { type: 'button', class: 'skip', 'aria-label': '5 秒送る', onclick: () => { practice.forward(); update(); } }, el('i', { text: '↻' }), '5秒')),
+      el('div', { class: 'seg rates', role: 'group', 'aria-label': '速さ' }, rateBtns),
+      el('div', { class: 'list' },
+        el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirrorSw),
+        el('div', { class: 'cell' }, el('span', { text: '区間をくり返す' }), loopSw),
+        el('div', { class: 'cell marks' }, markStart, markEnd)));
+    ui = { range, loopBar, played, cur, loopLabel, dur, playBtn, rateBtns, mirrorSw, loopSw, markStart, markEnd };
+    update();
+  }
+
+  function update() {
+    if (!ui || !player || !practice) return;
+    const d = player.getDuration();
+    const t = player.getCurrentTime();
+    if (player.render) player.render();
+    ui.range.max = String(d > 0 ? d : 100);
+    if (!scrubbing) { ui.range.value = String(t); ui.cur.textContent = formatTime(t); }
+    ui.dur.textContent = formatTime(d);
+    ui.played.style.width = d > 0 ? `${Math.min(100, (t / d) * 100)}%` : '0%';
+    const playing = player.isPlaying();
+    ui.playBtn.textContent = playing ? '❚❚' : '▶︎';
+    ui.playBtn.setAttribute('aria-label', playing ? '一時停止' : '再生');
+    const avail = practice.availableRates();
+    ui.rateBtns.forEach((b) => {
+      const r = Number(b.dataset.rate);
+      b.disabled = !avail.includes(r);
+      b.classList.toggle('on', r === practice.rate);
+      b.setAttribute('aria-pressed', r === practice.rate ? 'true' : 'false');
+    });
+    ui.mirrorSw.setAttribute('aria-checked', practice.mirror ? 'true' : 'false');
+    const loop = practice.loop;
+    ui.loopSw.setAttribute('aria-checked', loop && loop.on ? 'true' : 'false');
+    if (loop && d > 0) {
+      ui.loopBar.hidden = false;
+      ui.loopBar.style.left = `${(loop.start / d) * 100}%`;
+      ui.loopBar.style.width = `${(Math.min(loop.end, d) - loop.start) / d * 100}%`;
+      ui.loopBar.classList.toggle('off', !loop.on);
+    } else ui.loopBar.hidden = true;
+    ui.loopLabel.textContent = loop ? `くり返し ${formatTime(loop.start)}–${formatTime(loop.end)}` : '';
+    const dr = practice.draft;
+    ui.markStart.textContent = `ここから ${dr.start !== null && dr.start !== undefined ? formatTime(dr.start) : '--:--'}`;
+    ui.markEnd.textContent = `ここまで ${dr.end !== null && dr.end !== undefined ? formatTime(dr.end) : '--:--'}`;
+  }
+
+  function renderVideoCells() {
+    videoCells.textContent = '';
+    const song = get();
+    if (!song || !song.video) { videoCells.hidden = true; return; }
+    videoCells.hidden = false;
+    videoCells.append(
+      el('div', { class: 'cell video-meta' },
+        el('div', { class: 'texts' },
+          el('div', { class: 't1 small', text: song.video.title || 'YouTube の動画' }),
+          song.video.channel ? el('div', { class: 't2', text: song.video.channel }) : null)),
+      el('button', { type: 'button', class: 'cell cell-btn', onclick: () => openCandidates(id, mountVideo) },
+        `ほかの動画にする（候補 ${song.candidates.length} 本）`));
+  }
+
+  function renderDetails() {
+    details.textContent = '';
+    const song = get();
+    if (!song) return;
+    const title = el('input', { class: 'field-input', type: 'text', value: song.title, autocomplete: 'off' });
+    title.addEventListener('change', () => {
+      if (!title.value.trim()) { title.value = get().title; toast('曲名は空にできません'); return; }
+      save({ title: title.value });
+      sheet.titleEl.textContent = get().title;
+    });
+    const artist = el('input', { class: 'field-input', type: 'text', value: song.artist, placeholder: '任意', autocomplete: 'off' });
+    artist.addEventListener('change', () => save({ artist: artist.value }));
+    const stage = stageSelect(song.stage);
+    stage.addEventListener('change', () => {
+      state.songs = setStage(state.songs, id, stage.value);
+      persist();
+      renderList();
+      renderDetails();
+    });
+    const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'スタジオ、Choreo', autocomplete: 'off' });
+    tags.addEventListener('change', () => save({ tags: parseTags(tags.value) }));
+    const parts = el('input', { class: 'field-input', type: 'text', value: song.parts, placeholder: 'A・B・1サビ', autocomplete: 'off' });
+    parts.addEventListener('change', () => save({ parts: parts.value }));
+    const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
+    note.value = song.note;
+    note.addEventListener('change', () => save({ note: note.value }));
+
+    const groups = [
+      el('div', { class: 'sec', text: '詳細' }),
+      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), fieldCell('段階', stage), fieldCell('タグ', tags), fieldCell('やるパート', parts)),
+      el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
+    ];
+    if (song.stage === 'filmed' || song.stage === 'posted') {
+      const url = el('input', { class: 'field-input', type: 'url', value: song.postUrl, placeholder: 'https://', autocomplete: 'off', inputmode: 'url' });
+      const cells = [fieldCell('投稿した動画', url)];
+      if (song.postUrl) {
+        const a = el('a', { class: 'cell cell-btn', target: '_blank', rel: 'noopener noreferrer' }, '投稿した動画を開く');
+        a.href = song.postUrl; // https:// で始まるものだけが保存されている
+        cells.push(a);
+      }
+      url.addEventListener('change', () => {
+        const v = normalizePostUrl(url.value);
+        if (url.value.trim() && !v) { toast('https:// で始まる URL だけ保存できます'); url.value = get().postUrl; return; }
+        save({ postUrl: v });
+        renderDetails();
+      });
+      groups.push(el('div', { class: 'list' }, cells));
+    }
+    details.append(...groups);
+  }
+
+  mountVideo();
+  renderDetails();
+}
+
+function openCandidates(id, onChosen) {
+  const song = state.songs.find((s) => s.id === id);
+  if (!song) return;
+  const choose = (video) => {
+    state.songs = chooseVideo(state.songs, id, video);
+    persist();
+    renderList();
+    sheet.close();
+    if (onChosen) onChosen();
+  };
+  const cands = song.candidates.map((c) => el('button', { type: 'button', class: 'cell cand', onclick: () => choose(c) },
+    thumbEl(c, 'thumb big'),
+    el('div', { class: 'texts' },
+      el('div', { class: 't1 small', text: c.title || 'YouTube の動画' }),
+      el('div', { class: 't2', text: c.channel })),
+    song.video && song.video.id === c.id ? el('span', { class: 'check', 'aria-label': '選んでいる' }, '✓') : null));
+  const url = el('input', { class: 'field-input', type: 'url', placeholder: 'https://youtu.be/…', autocomplete: 'off', inputmode: 'url' });
+  const apply = () => {
+    const vid = parseVideoId(url.value);
+    if (!vid) { toast('YouTube の動画の URL を読み取れませんでした'); return; }
+    const known = song.candidates.find((c) => c.id === vid);
+    choose(known || { id: vid, title: '', channel: '' });
+  };
+  url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+  const body = el('div', {},
+    el('div', { class: 'sec', text: '候補' }),
+    cands.length ? el('div', { class: 'list' }, cands) : el('p', { class: 'footnote', text: '候補はまだありません。曲の画面の「振り動画を探す」で探せます' }),
+    el('div', { class: 'sec', text: 'YouTube の URL を貼る' }),
+    el('div', { class: 'list' }, el('label', { class: 'cell field' }, url), el('button', { type: 'button', class: 'cell cell-btn', onclick: apply }, '差し替える')),
+    el('p', { class: 'footnote', text: 'youtube.com/watch?v=… ・ youtu.be/… ・ youtube.com/shorts/… が使えます。差し替えると、くり返す区間は消えます' }));
+  const sheet = openSheet({ title: 'ほかの動画にする', left: { label: 'キャンセル', onClick: () => sheet.close() }, body });
+}
+
+// ---------- 設定・書き出し・読み込み ----------
+
+async function exportData() {
+  const textValue = JSON.stringify(buildExport(state.songs), null, 2);
+  const name = exportFileName();
+  try {
+    const file = typeof File === 'function' ? new File([textValue], name, { type: 'application/json' }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(new Blob([textValue], { type: 'application/json' }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast(`${name} を書き出しました`);
+}
+
+async function importFile(file) {
+  let textValue;
+  try { textValue = await file.text(); } catch { toast('ファイルを読めませんでした'); return; }
+  const r = parseImport(textValue);
+  if (!r.ok) { toast(r.error); return; }
+  if (!r.songs.length) { toast(`読み込める曲がありませんでした（飛ばした行 ${r.skipped}）`); return; }
+  const lines = STAGES.map((s) => `${s.label} ${r.counts[s.id]}`).join('・');
+  openAlert({
+    title: `${r.songs.length} 曲を読み込みます`,
+    message: `${lines}${r.skipped ? `\n形の合わない ${r.skipped} 行は飛ばします` : ''}\n今の ${state.songs.length} 曲に足すか、置き換えるかを選んでください`,
+    buttons: [
+      { label: '追加する', onClick: () => doImport('add') },
+      { label: '置き換える', style: 'destructive', onClick: () => doImport('replace') },
+      { label: 'やめる', style: 'cancel' },
+    ],
+  });
+  function doImport(mode) {
+    const before = state.songs;
+    state.songs = applyImport(state.songs, r.songs, mode);
+    if (!persist()) {
+      if (store.lastSaveError() === 'quota') {
+        // 端末に残せなかったので、画面も読み込む前に戻す（成功とは言わない）
+        state.songs = before;
+        renderList();
+        toast(`${QUOTA_MESSAGE}。読み込みを取りやめました`);
+        return;
+      }
+      renderList();
+      toast(`${r.songs.length} 曲を読み込みました（この端末には保存できていません）`);
+      return;
+    }
+    renderList();
+    toast(mode === 'add' ? `${r.songs.length} 曲を足しました` : `${r.songs.length} 曲に置き換えました`);
+  }
+}
+
+function openSettings() {
+  const body = el('div', {});
+  const render = () => {
+    body.textContent = '';
+    const keyCells = [];
+    if (DEMO) {
+      keyCells.push(el('div', { class: 'cell' }, el('span', { class: 'muted', text: 'デモでは作り物の検索を使います（キーは使いません）' })));
+    } else {
+      const key = store.getApiKey();
+      if (key) {
+        keyCells.push(el('div', { class: 'cell' }, el('span', { text: 'API キー' }), el('span', { class: 'val mono', text: maskKey(key) })));
+        keyCells.push(el('button', {
+          type: 'button', class: 'cell cell-btn destructive',
+          onclick: () => openAlert({
+            title: 'API キーを消しますか？', message: 'この端末から消えます。振り動画を自動で探せなくなります',
+            buttons: [{ label: 'キャンセル', style: 'cancel' }, { label: '消す', style: 'destructive', onClick: () => { store.clearApiKey(); render(); toast('API キーを消しました'); } }],
+          }),
+        }, 'キーを消す'));
+      } else {
+        const input = el('input', { class: 'field-input', type: 'password', placeholder: 'AIza…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+        keyCells.push(el('label', { class: 'cell field' }, el('span', { class: 'field-label', text: 'API キー' }), input));
+        keyCells.push(el('button', {
+          type: 'button', class: 'cell cell-btn',
+          onclick: () => {
+            if (!input.value.trim()) { toast('キーを貼ってください'); return; }
+            if (store.setApiKey(input.value)) { render(); toast('API キーを保存しました'); } else toast('保存できません');
+          },
+        }, 'キーを保存'));
+      }
+    }
+    // null を append すると「null」という文字が入るので除く
+    body.append(...[
+      el('div', { class: 'sec', text: 'YouTube の API キー' }),
+      el('div', { class: 'list' }, keyCells),
+      el('ol', { class: 'footnote steps' },
+        el('li', { text: 'Mac で Google Cloud のコンソールを開き、新しいプロジェクトを作る（請求先アカウントは設定しない）' }),
+        el('li', { text: '「API とサービス」→「ライブラリ」で YouTube Data API v3 を有効にする' }),
+        el('li', { text: '「認証情報」→「API キー」を作り、ウェブサイトを https://kk-corder.github.io/* に、API を YouTube Data API v3 だけに制限する' }),
+        el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
+      el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
+      el('div', { class: 'sec', text: 'バックアップ' }),
+      el('div', { class: 'list' },
+        el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
+        el('button', { type: 'button', class: 'cell cell-btn', onclick: () => document.getElementById('import-input').click() }, '読み込む')),
+      el('p', { class: 'footnote', text: `全部の曲（${state.songs.length} 曲）を 1 つの JSON にします。機種変更のときは、書き出したファイルを新しい iPhone で読み込みます` }),
+      DEMO ? el('div', { class: 'sec', text: 'デモ' }) : null,
+      DEMO ? el('div', { class: 'list' }, el('button', {
+        type: 'button', class: 'cell cell-btn destructive',
+        onclick: () => { state.songs = demoSongs(); persist(); renderList(); render(); toast('デモのデータを最初に戻しました'); },
+      }, 'デモのデータを最初に戻す')) : null,
+    ].filter(Boolean));
+  };
+  render();
+  const sheet = openSheet({ title: '設定', right: { label: '完了', bold: true, onClick: () => sheet.close() }, body });
+}
+
+// ---------- 起動 ----------
+
+function init() {
+  const loaded = store.load();
+  if (!loaded.ok) setStorageOk(false);
+  state.songs = loaded.songs;
+  if (DEMO && (!loaded.ok || loaded.empty)) {
+    state.songs = demoSongs();
+    persist();
+  }
+  if (loaded.corrupt) toast('保存していたデータが読めなかったため、別の場所に残して空から始めます');
+  if (DEMO) document.getElementById('demo-badge').hidden = false;
+
+  document.getElementById('add-button').addEventListener('click', openAdd);
+  document.getElementById('settings-button').addEventListener('click', openSettings);
+  document.getElementById('edit-button').addEventListener('click', () => {
+    state.editing = !state.editing;
+    closeOpenRows();
+    renderList();
+  });
+  const searchInput = document.getElementById('search-input');
+  searchInput.addEventListener('input', () => { state.query = searchInput.value; renderList(); });
+  document.getElementById('import-input').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) importFile(f);
+  });
+  // ほかの所に触れたら、開いている行を閉じる
+  document.addEventListener('pointerdown', (e) => {
+    const open = document.querySelector('.swipe.is-open');
+    if (open && !open.contains(e.target)) closeOpenRows();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openSheets.length) openSheets[openSheets.length - 1].close();
+  });
+
+  renderList();
+
+  // Service Worker は公開（https）のときだけ。手元の確かめ（localhost）で古い殻が残らないように
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+
+init();

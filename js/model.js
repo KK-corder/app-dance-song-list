@@ -1,0 +1,271 @@
+// 曲のデータの形・補い・並べ替え・書き出しと読み込み（DOM を使わない。テストの対象）
+
+export const STORAGE_KEY = 'dance-song-list-v1';
+export const DEMO_STORAGE_KEY = 'dance-song-list-demo-v1';
+export const API_KEY_STORAGE_KEY = 'dance-song-list-youtube-key';
+export const DATA_VERSION = 1;
+
+export const STAGES = [
+  { id: 'want', label: 'やりたい' },
+  { id: 'next', label: '次やる' },
+  { id: 'practicing', label: '練習中' },
+  { id: 'filmed', label: '撮った' },
+  { id: 'posted', label: '投稿済み' },
+];
+export const STAGE_IDS = STAGES.map((s) => s.id);
+export const RATES = [0.5, 0.75, 1, 1.25];
+export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+export function stageLabel(id) {
+  const s = STAGES.find((x) => x.id === id);
+  return s ? s.label : '';
+}
+
+export function nextStage(id) {
+  const i = STAGE_IDS.indexOf(id);
+  return i >= 0 && i < STAGE_IDS.length - 1 ? STAGE_IDS[i + 1] : null;
+}
+
+export function prevStage(id) {
+  const i = STAGE_IDS.indexOf(id);
+  return i > 0 ? STAGE_IDS[i - 1] : null;
+}
+
+export function newId() {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function str(v) {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function text(v) {
+  // メモは改行を残す
+  return typeof v === 'string' ? v.replace(/\s+$/, '').replace(/^\s+/, '') : '';
+}
+
+export function normalizeVideo(v) {
+  if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !VIDEO_ID_RE.test(v.id)) return null;
+  return { id: v.id, title: str(v.title), channel: str(v.channel) };
+}
+
+export function parseTags(v) {
+  let list = [];
+  if (Array.isArray(v)) list = v.filter((x) => typeof x === 'string');
+  else if (typeof v === 'string') list = v.split(/[,、，\s]+/);
+  const out = [];
+  for (const t of list) {
+    const s = t.trim().replace(/^【(.*)】$/, '$1').trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+export function normalizeLoop(v) {
+  if (!v || typeof v !== 'object') return null;
+  const start = Number(v.start);
+  const end = Number(v.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return null;
+  return { start, end, on: v.on === true };
+}
+
+export function normalizePostUrl(v) {
+  const s = str(v);
+  return /^https:\/\/\S+$/i.test(s) ? s : '';
+}
+
+function isoOr(v, fallback) {
+  return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback;
+}
+
+// 1 曲を補う。形が合わなければ null（＝飛ばす）
+export function normalizeSong(raw, { now = new Date().toISOString(), makeId = newId } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const title = str(raw.title);
+  if (!title) return null;
+  let stage = raw.stage;
+  if (stage === undefined || stage === null || stage === '') stage = 'want';
+  if (!STAGE_IDS.includes(stage)) return null;
+  const rate = Number(raw.rate);
+  const order = Number(raw.order);
+  const video = normalizeVideo(raw.video);
+  const candidates = Array.isArray(raw.candidates)
+    ? raw.candidates.map(normalizeVideo).filter(Boolean).slice(0, 10)
+    : [];
+  const createdAt = isoOr(raw.createdAt, now);
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeId(),
+    title,
+    artist: str(raw.artist),
+    stage,
+    tags: parseTags(raw.tags),
+    parts: str(raw.parts),
+    note: text(raw.note),
+    video,
+    candidates,
+    rate: RATES.includes(rate) ? rate : 1,
+    mirror: raw.mirror === true,
+    loop: normalizeLoop(raw.loop),
+    postUrl: normalizePostUrl(raw.postUrl),
+    order: Number.isFinite(order) ? order : Number.MAX_SAFE_INTEGER,
+    createdAt,
+    updatedAt: isoOr(raw.updatedAt, createdAt),
+  };
+}
+
+// 段階ごとに order を 0,1,2… に振り直す（元の並びの順を保つ）
+export function renumber(songs) {
+  const out = songs.map((s) => ({ ...s }));
+  for (const stage of STAGE_IDS) {
+    out
+      .map((s, i) => ({ s, i }))
+      .filter((x) => x.s.stage === stage)
+      .sort((a, b) => a.s.order - b.s.order || a.i - b.i)
+      .forEach((x, n) => { x.s.order = n; });
+  }
+  return out;
+}
+
+export function normalizeSongs(list, opts = {}) {
+  const songs = [];
+  let skipped = 0;
+  const seen = new Set();
+  const makeId = opts.makeId || newId;
+  for (const raw of Array.isArray(list) ? list : []) {
+    const s = normalizeSong(raw, opts);
+    if (!s) { skipped += 1; continue; }
+    if (seen.has(s.id)) s.id = makeId();
+    seen.add(s.id);
+    songs.push(s);
+  }
+  return { songs: renumber(songs), skipped };
+}
+
+// 保存してある文字列を読む。壊れていれば corrupt: true
+export function parseStored(raw, opts = {}) {
+  if (raw === null || raw === undefined || raw === '') return { songs: [], skipped: 0, corrupt: false };
+  let data;
+  try { data = JSON.parse(raw); } catch { return { songs: [], skipped: 0, corrupt: true }; }
+  const list = Array.isArray(data) ? data : data && Array.isArray(data.songs) ? data.songs : null;
+  if (!list) return { songs: [], skipped: 0, corrupt: true };
+  return { ...normalizeSongs(list, opts), corrupt: false };
+}
+
+export function serializeStored(songs) {
+  return JSON.stringify({ version: DATA_VERSION, songs });
+}
+
+export function songsInStage(songs, stage) {
+  return songs.filter((s) => s.stage === stage).sort((a, b) => a.order - b.order);
+}
+
+export function matchesQuery(song, query) {
+  const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const hay = [song.title, song.artist, song.parts, song.note, ...(song.tags || [])].join('\n').toLowerCase();
+  return terms.every((t) => hay.includes(t));
+}
+
+export function countByStage(songs, query = '') {
+  const counts = Object.fromEntries(STAGE_IDS.map((id) => [id, 0]));
+  for (const s of songs) if (counts[s.stage] !== undefined && matchesQuery(s, query)) counts[s.stage] += 1;
+  return counts;
+}
+
+function endOrder(songs, stage, exceptId) {
+  const list = songs.filter((s) => s.stage === stage && s.id !== exceptId);
+  return list.length ? Math.max(...list.map((s) => s.order)) + 1 : 0;
+}
+
+export function createSong(songs, input, { now = new Date().toISOString(), makeId = newId } = {}) {
+  const stage = STAGE_IDS.includes(input && input.stage) ? input.stage : 'want';
+  const song = normalizeSong({ ...input, id: makeId(), stage, createdAt: now, updatedAt: now, order: endOrder(songs, stage) }, { now, makeId });
+  return song;
+}
+
+export function setStage(songs, id, stage, now = new Date().toISOString()) {
+  if (!STAGE_IDS.includes(stage)) return songs;
+  const cur = songs.find((s) => s.id === id);
+  if (!cur || cur.stage === stage) return songs;
+  const order = endOrder(songs, stage, id);
+  return renumber(songs.map((s) => (s.id === id ? { ...s, stage, order, updatedAt: now } : s)));
+}
+
+export function moveStage(songs, id, dir, now) {
+  const cur = songs.find((s) => s.id === id);
+  if (!cur) return songs;
+  const target = dir > 0 ? nextStage(cur.stage) : prevStage(cur.stage);
+  return target ? setStage(songs, id, target, now) : songs;
+}
+
+export function reorderInStage(songs, stage, from, to) {
+  const list = songsInStage(songs, stage);
+  if (from < 0 || from >= list.length) return songs;
+  const t = Math.max(0, Math.min(list.length - 1, to));
+  if (t === from) return songs;
+  const ids = list.map((s) => s.id);
+  const [moved] = ids.splice(from, 1);
+  ids.splice(t, 0, moved);
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  return songs.map((s) => (s.stage === stage ? { ...s, order: pos.get(s.id) } : s));
+}
+
+export function updateSong(songs, id, patch, now = new Date().toISOString()) {
+  return songs.map((s) => {
+    if (s.id !== id) return s;
+    const merged = normalizeSong({ ...s, ...patch, id: s.id, stage: s.stage, order: s.order, createdAt: s.createdAt, updatedAt: now });
+    if (!merged) return s; // 曲名を空にした等は受けない
+    return merged;
+  });
+}
+
+export function removeSong(songs, id) {
+  return renumber(songs.filter((s) => s.id !== id));
+}
+
+// ---- 書き出し・読み込み ----
+
+export function buildExport(songs, now = new Date().toISOString()) {
+  // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
+  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'postUrl', 'order', 'createdAt', 'updatedAt'];
+  return {
+    version: DATA_VERSION,
+    exportedAt: now,
+    songs: songs.map((s) => Object.fromEntries(allowed.map((k) => [k, s[k]]))),
+  };
+}
+
+export function exportFileName(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `dance-song-list-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
+}
+
+export function parseImport(textValue, opts = {}) {
+  let data;
+  try { data = JSON.parse(textValue); } catch { return { ok: false, error: 'JSON として読めませんでした' }; }
+  const list = Array.isArray(data) ? data : data && Array.isArray(data.songs) ? data.songs : null;
+  if (!list) return { ok: false, error: '曲の一覧（songs）が見つかりませんでした' };
+  const { songs, skipped } = normalizeSongs(list, opts);
+  return { ok: true, songs, skipped, counts: countByStage(songs) };
+}
+
+export function applyImport(existing, imported, mode, { makeId = newId } = {}) {
+  if (mode === 'replace') return renumber(imported.map((s) => ({ ...s })));
+  const ids = new Set(existing.map((s) => s.id));
+  const base = {};
+  for (const st of STAGE_IDS) base[st] = endOrder(existing, st);
+  const added = imported.map((s) => {
+    const copy = { ...s, order: base[s.stage] + s.order };
+    if (ids.has(copy.id)) copy.id = makeId();
+    ids.add(copy.id);
+    return copy;
+  });
+  return renumber([...existing, ...added]);
+}
+
+export function formatTime(sec) {
+  const t = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}

@@ -1,0 +1,251 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeSongs, STORAGE_KEY, API_KEY_STORAGE_KEY, STAGE_IDS, normalizeSong, parseStored, serializeStored, songsInStage,
+  matchesQuery, countByStage, createSong, setStage, moveStage, reorderInStage, updateSong, removeSong,
+  buildExport, exportFileName, parseImport, applyImport, parseTags, normalizePostUrl, formatTime,
+} from '../js/model.js';
+import { createStore } from '../js/storage.js';
+import { demoSongs } from '../js/demo.js';
+import { memoryStorage } from './helpers.js';
+
+const NOW = '2026-12-07T10:00:00.000Z';
+let n = 0;
+const makeId = () => `id-${++n}`;
+
+test('保存キーは dance-song-list-v1 のまま', () => {
+  assert.equal(STORAGE_KEY, 'dance-song-list-v1');
+  assert.deepEqual(STAGE_IDS, ['want', 'next', 'practicing', 'filmed', 'posted']);
+});
+
+test('旧い形（rate・loop・postUrl のない曲）を読んでも落ちず、既定値が入る', () => {
+  const raw = JSON.stringify({ version: 1, songs: [{ id: 'a', title: '古い曲', stage: 'next', order: 0 }] });
+  const { songs, corrupt } = parseStored(raw, { now: NOW });
+  assert.equal(corrupt, false);
+  assert.equal(songs.length, 1);
+  const s = songs[0];
+  assert.equal(s.rate, 1);
+  assert.equal(s.mirror, false);
+  assert.equal(s.loop, null);
+  assert.equal(s.postUrl, '');
+  assert.equal(s.video, null);
+  assert.deepEqual(s.candidates, []);
+  assert.deepEqual(s.tags, []);
+  assert.equal(s.artist, '');
+  assert.equal(s.createdAt, NOW);
+});
+
+test('取り込み用の最小の形（title と stage だけ）を補って読む', () => {
+  const r = parseImport(JSON.stringify({ songs: [{ title: 'Song A', stage: 'next' }, { title: 'Song B', stage: 'want' }, { title: 'Song C' }] }), { now: NOW, makeId });
+  assert.equal(r.ok, true);
+  assert.equal(r.songs.length, 3);
+  assert.equal(r.skipped, 0);
+  assert.equal(r.songs[2].stage, 'want'); // 段階がなければ「やりたい」
+  assert.deepEqual(r.counts, { want: 2, next: 1, practicing: 0, filmed: 0, posted: 0 });
+  for (const s of r.songs) {
+    assert.ok(s.id);
+    assert.equal(s.rate, 1);
+    assert.equal(s.loop, null);
+  }
+});
+
+test('形の合わない行は飛ばし、飛ばした数を返す', () => {
+  const r = parseImport(JSON.stringify({ songs: [
+    { title: 'OK', stage: 'posted' },
+    { title: '', stage: 'want' },
+    { stage: 'want' },
+    { title: '段階が変', stage: 'someday' },
+    'ただの文字',
+    null,
+    [1, 2],
+  ] }), { now: NOW, makeId });
+  assert.equal(r.ok, true);
+  assert.equal(r.songs.length, 1);
+  assert.equal(r.skipped, 6);
+});
+
+test('JSON でないもの・songs のないものは読み込まない', () => {
+  assert.equal(parseImport('not json').ok, false);
+  assert.equal(parseImport('{"foo":1}').ok, false);
+});
+
+test('値の補い: 速さは 4 つのどれか・区間は終わり > 始め・投稿 URL は https:// だけ', () => {
+  const s = normalizeSong({ title: 't', stage: 'filmed', rate: 2, loop: { start: 10, end: 5, on: true }, postUrl: 'javascript:alert(1)' }, { now: NOW, makeId });
+  assert.equal(s.rate, 1);
+  assert.equal(s.loop, null);
+  assert.equal(s.postUrl, '');
+  const t = normalizeSong({ title: 't', stage: 'filmed', rate: 0.75, loop: { start: 3, end: 9.5, on: true }, postUrl: 'https://example.com/v/1' }, { now: NOW, makeId });
+  assert.equal(t.rate, 0.75);
+  assert.deepEqual(t.loop, { start: 3, end: 9.5, on: true });
+  assert.equal(t.postUrl, 'https://example.com/v/1');
+  assert.equal(normalizePostUrl('http://example.com'), '');
+  assert.equal(normalizeSong({ title: 't', loop: { start: 4, end: 4 } }).loop, null);
+});
+
+test('動画は 11 文字の id のものだけ残す', () => {
+  const s = normalizeSong({ title: 't', video: { id: 'abc', title: 'x' }, candidates: [{ id: 'dQw4w9WgXcQ', title: 'ok', channel: 'c' }, { id: '<img>' }] });
+  assert.equal(s.video, null);
+  assert.equal(s.candidates.length, 1);
+});
+
+test('タグは配列でも文字（、や , 区切り）でも読み、【】を外す', () => {
+  assert.deepEqual(parseTags('スタジオ、Choreo, 【mobHP】 スタジオ'), ['スタジオ', 'Choreo', 'mobHP']);
+  assert.deepEqual(parseTags(['a', ' b ', 3, 'a']), ['a', 'b']);
+});
+
+test('段階ごとの数と、検索（曲名・パート・タグ・メモ）', () => {
+  const songs = demoSongs(NOW);
+  const counts = countByStage(songs);
+  for (const id of STAGE_IDS) assert.equal(counts[id], songsInStage(songs, id).length);
+  assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), 12);
+  const find = (q) => songs.filter((s) => matchesQuery(s, q)).map((s) => s.title);
+  assert.deepEqual(find('midnight'), ['Midnight Runner']); // 曲名（大文字小文字を区別しない）
+  assert.deepEqual(find('ブレイク'), ['Gravity Waltz']); // やるパート
+  assert.ok(find('mobHP').includes('Lemon Soda Skies')); // タグ
+  assert.deepEqual(find('撮り直す'), ['Static Bloom']); // メモ
+  assert.deepEqual(find('スタジオ サビ').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
+  const filtered = countByStage(songs, 'スタジオ');
+  assert.equal(Object.values(filtered).reduce((a, b) => a + b, 0), find('スタジオ').length);
+});
+
+test('次の段階へ・前の段階へ。動かした曲は移った先の最後に入り、再読み込みしても残る', () => {
+  const storage = memoryStorage();
+  const store = createStore({ storage, key: STORAGE_KEY });
+  let songs = demoSongs(NOW);
+  const id = songsInStage(songs, 'next')[0].id;
+  songs = moveStage(songs, id, 1, NOW);
+  assert.equal(songs.find((s) => s.id === id).stage, 'practicing');
+  const prac = songsInStage(songs, 'practicing');
+  assert.equal(prac[prac.length - 1].id, id);
+  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.order), [0, 1]); // 抜けた所を詰める
+  store.save(songs);
+  const reloaded = createStore({ storage, key: STORAGE_KEY }).load();
+  assert.equal(reloaded.songs.find((s) => s.id === id).stage, 'practicing');
+  // 右スワイプで戻す
+  const back = moveStage(reloaded.songs, id, -1, NOW);
+  assert.equal(back.find((s) => s.id === id).stage, 'next');
+  // 端では動かない
+  const posted = songsInStage(songs, 'posted')[0].id;
+  assert.equal(moveStage(songs, posted, 1, NOW), songs);
+  const want = songsInStage(songs, 'want')[0].id;
+  assert.equal(moveStage(songs, want, -1, NOW), songs);
+});
+
+test('段階の中の並べ替えが保存され、再読み込み後も残る', () => {
+  const storage = memoryStorage();
+  const store = createStore({ storage, key: STORAGE_KEY });
+  let songs = demoSongs(NOW);
+  const before = songsInStage(songs, 'want').map((s) => s.title);
+  songs = reorderInStage(songs, 'want', 0, 2);
+  const after = songsInStage(songs, 'want').map((s) => s.title);
+  assert.deepEqual(after, [before[1], before[2], before[0]]);
+  // ほかの段階は変わらない
+  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.title), songsInStage(demoSongs(NOW), 'next').map((s) => s.title));
+  store.save(songs);
+  const reloaded = createStore({ storage, key: STORAGE_KEY }).load().songs;
+  assert.deepEqual(songsInStage(reloaded, 'want').map((s) => s.title), after);
+});
+
+test('曲を足す（既定は「やりたい」の最後）・同じ曲名を 2 回足してもよい', () => {
+  let songs = demoSongs(NOW);
+  const a = createSong(songs, { title: 'New Song', artist: 'X' }, { now: NOW, makeId });
+  songs = [...songs, a];
+  const b = createSong(songs, { title: 'New Song', artist: 'X' }, { now: NOW, makeId });
+  songs = [...songs, b];
+  assert.equal(a.stage, 'want');
+  assert.notEqual(a.id, b.id);
+  const want = songsInStage(songs, 'want');
+  assert.deepEqual(want.slice(-2).map((s) => s.id), [a.id, b.id]);
+});
+
+test('詳細で段階を選ぶ・曲名を空にはできない・削除', () => {
+  let songs = demoSongs(NOW);
+  const id = songs[0].id;
+  songs = setStage(songs, id, 'posted', NOW);
+  assert.equal(songs.find((s) => s.id === id).stage, 'posted');
+  const same = updateSong(songs, id, { title: '   ' }, NOW);
+  assert.equal(same.find((s) => s.id === id).title, songs.find((s) => s.id === id).title);
+  songs = removeSong(songs, id);
+  assert.equal(songs.length, 11);
+});
+
+test('書き出した JSON に API キーが入っていない', () => {
+  const storage = memoryStorage();
+  const store = createStore({ storage, key: STORAGE_KEY });
+  const secret = 'AIzaSyTEST-not-a-real-key-1234567890';
+  store.setApiKey(secret);
+  const songs = demoSongs(NOW);
+  store.save(songs);
+  const loaded = store.load().songs;
+  const out = JSON.stringify(buildExport(loaded, NOW));
+  assert.ok(!out.includes(secret));
+  assert.ok(!/apikey|api_key|"key"/i.test(out));
+  // 保存の本体にもキーは入らない（キーは別の保存キー）
+  assert.ok(!storage.getItem(STORAGE_KEY).includes(secret));
+  assert.equal(storage.getItem(API_KEY_STORAGE_KEY), secret);
+  const data = JSON.parse(out);
+  assert.equal(data.version, 1);
+  assert.equal(data.exportedAt, NOW);
+  assert.equal(data.songs.length, 12);
+  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
+});
+
+test('書き出し→読み込みで同じ曲に戻る', () => {
+  const songs = demoSongs(NOW);
+  const r = parseImport(JSON.stringify(buildExport(songs, NOW)), { now: NOW });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.songs, songs);
+});
+
+test('読み込み「追加する」は今の曲を残して後ろに足し、id がぶつかれば付け替える', () => {
+  const existing = demoSongs(NOW);
+  const r = parseImport(JSON.stringify({ songs: [{ id: 'demo-1', title: '取り込み 1', stage: 'want' }, { title: '取り込み 2', stage: 'next' }] }), { now: NOW, makeId });
+  const merged = applyImport(existing, r.songs, 'add', { makeId });
+  assert.equal(merged.length, 14);
+  assert.equal(new Set(merged.map((s) => s.id)).size, 14);
+  assert.equal(merged.find((s) => s.id === 'demo-1').title, existing[0].title); // 元の曲は変わらない
+  const want = songsInStage(merged, 'want');
+  assert.equal(want[want.length - 1].title, '取り込み 1');
+  const next = songsInStage(merged, 'next');
+  assert.equal(next[next.length - 1].title, '取り込み 2');
+});
+
+test('読み込み「置き換える」は今の曲を全部入れ替える', () => {
+  const existing = demoSongs(NOW);
+  const r = parseImport(JSON.stringify({ songs: [{ title: 'Only', stage: 'filmed' }] }), { now: NOW, makeId });
+  const replaced = applyImport(existing, r.songs, 'replace');
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0].title, 'Only');
+});
+
+test('壊れた保存の中身は空から始め、元の文字は別のキーに残す', () => {
+  const storage = memoryStorage({ [STORAGE_KEY]: '{oops' });
+  const r = createStore({ storage, key: STORAGE_KEY }).load();
+  assert.equal(r.ok, true);
+  assert.equal(r.corrupt, true);
+  assert.deepEqual(r.songs, []);
+  assert.equal(storage.getItem(`${STORAGE_KEY}-unreadable-backup`), '{oops');
+});
+
+test('保存の形は { version: 1, songs }', () => {
+  const data = JSON.parse(serializeStored(demoSongs(NOW)));
+  assert.equal(data.version, 1);
+  assert.equal(data.songs.length, 12);
+});
+
+test('ファイル名と時刻の表示', () => {
+  assert.equal(exportFileName(new Date(2026, 11, 7, 9, 0)), 'dance-song-list-2026-12-07.json');
+  assert.equal(formatTime(0), '0:00');
+  assert.equal(formatTime(101.9), '1:41');
+  assert.equal(formatTime(-3), '0:00');
+});
+
+test('同じ id の曲が 2 つあれば、2 つ目に新しい id を付ける（どちらも残す）', () => {
+  const { songs, skipped } = normalizeSongs([
+    { id: 'dup', title: 'A', stage: 'want' },
+    { id: 'dup', title: 'B', stage: 'want' },
+    { id: 'other', title: 'C', stage: 'next' },
+  ], { now: NOW, makeId: () => 'fresh-id' });
+  assert.equal(skipped, 0);
+  assert.deepEqual(songs.map((s) => [s.id, s.title]), [['dup', 'A'], ['fresh-id', 'B'], ['other', 'C']]);
+});
