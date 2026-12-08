@@ -501,7 +501,7 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   assert.equal(artistChips.length, 12, '前に入れたアーティストは全部出る');
   const name = artistChips[0].textContent;
   artistChips[0].click();
-  assert.equal(fields[1].value, name);
+  assert.equal(sheet.querySelectorAll('.field-input').find((f) => f.getAttribute('placeholder') === '任意').value, name);
   assert.equal(sheet.querySelectorAll('.artist-chips .chip')[0].getAttribute('aria-pressed'), 'true');
   const partChips = () => sheet.querySelectorAll('.parts-picker .chip');
   assert.deepEqual(partChips().map((c) => c.textContent), ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'bridge', 'dance break', 'last chorus', 'outro']);
@@ -567,17 +567,28 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   await boot({ storage });
   clickStage('next');
   const chips = () => $$('#tag-filter .chip');
-  assert.deepEqual(chips().slice(0, 4).map((c) => c.textContent), ['すべて', 'タグなし', 'girls', 'boys']);
+  // 種類のボタンを押すと、その中のタグが下に開く（横にスクロールしない）
+  const kindBtn = (k) => $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === k);
+  const panel = () => $$('#tag-filter .filter-panel .chip');
+  const pick = (k, text) => { if (kindBtn(k).getAttribute('aria-expanded') !== 'true') kindBtn(k).click(); panel().find((c) => c.textContent === text).click(); };
+  assert.deepEqual($$('#tag-filter .filter-kinds .chip').map((c) => c.textContent.replace(/ [▾▴]$/, '')), ['すべて', 'Group', 'Generation', 'Genre', 'Artist', 'Memory']);
+  assert.equal(panel().length, 0, '最初は閉じている');
+  assert.ok(!chips().some((c) => c.textContent === 'タグなし'));
+  kindBtn('gen').click();
+  assert.deepEqual(panel().map((c) => c.textContent), ['4th', '5th']);
+  kindBtn('gen').click();
+  assert.equal(panel().length, 0, 'もう一度押すと閉じる');
   const all = rowTitles().length;
-  chips().find((c) => c.textContent === 'タグなし').click();
-  assert.deepEqual(rowTitles(), ['Blue Hour', 'Static Bloom']);
-  chips().find((c) => c.textContent === 'girls').click();
+  pick('group', 'girls');
   assert.deepEqual(rowTitles(), ['Lemon Soda Skies', 'Paper Planes Again']);
   assert.equal(Number($$('#stage-seg .seg-count')[0].textContent), 1, '段階の数も絞った数');
-  chips().find((c) => c.textContent === 'hiphop').click();
+  assert.match(kindBtn('group').textContent, /^Group 1/);
+  pick('genre', 'hiphop');
   assert.deepEqual(rowTitles(), ['Lemon Soda Skies']);
-  chips().find((c) => c.textContent === 'hiphop').click();
-  chips().find((c) => c.textContent === 'boys').click();
+  // 閉じた種類で選んでいる girls は、下に小さく出て外せる
+  assert.ok($$('#tag-filter .filter-picked .chip').some((c) => c.textContent === 'girls ×'));
+  pick('genre', 'hiphop');
+  pick('group', 'boys');
   assert.equal(rowTitles().length, 4, 'girls と boys は、どちらか');
   chips().find((c) => c.textContent === 'すべて').click();
   assert.equal(rowTitles().length, all);
@@ -591,13 +602,13 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === 'Blue Hour');
   assert.deepEqual(saved.tags, ['boys']);
   await closeAllSheets();
-  chips().find((c) => c.textContent === 'boys').click();
+  pick('group', 'boys');
   assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
   // 開き直しても、押していたタグのまま
   await boot({ storage });
   clickStage('next');
   assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
-  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'boys').classList.contains('on'));
+  assert.ok($$('#tag-filter .filter-picked .chip').some((c) => c.textContent === 'boys ×'));
   // 設定でタグの名前をまとめて変える（押しているタグも付いてくる）・消す
   $('#settings-button').click();
   await wait(5);
@@ -619,7 +630,8 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('house')).click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '種類を変える').click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '思い出').click();
-  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'house').className.includes('k-memory'));
+  kindBtn('memory').click();
+  assert.ok(panel().find((c) => c.textContent === 'house').className.includes('k-memory'));
   await closeAllSheets();
   // 曲の画面の ＋ で、その種類の新しいタグを作って付ける
   $$('#tag-filter .chip').find((c) => c.textContent === 'すべて').click();
@@ -631,9 +643,11 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;
   assert.deepEqual(songs.find((s) => s.title === 'Static Bloom').tags, ['jazz funk']);
   await closeAllSheets();
-  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'jazz funk').className.includes('k-genre'));
-  // アーティストの丸ボタン（紫）でも絞れる
-  const art = $$('#tag-filter .chip').find((c) => c.textContent === 'Neon Harbor');
+  kindBtn('genre').click();
+  assert.ok(panel().find((c) => c.textContent === 'jazz funk').className.includes('k-genre'));
+  // アーティスト（紫）でも絞れる
+  kindBtn('artist').click();
+  const art = panel().find((c) => c.textContent === 'Neon Harbor');
   assert.ok(art.className.includes('k-artist'));
   art.click();
   assert.deepEqual(rowTitles(), ['Midnight Runner']);

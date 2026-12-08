@@ -5,7 +5,7 @@ import {
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
   tagList, hasAllTags, countFillTargets, applyFill, NO_TAG, renameTag,
-  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags,
+  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags, shortParts,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -191,15 +191,9 @@ function confirmDelete(song, after) {
 
 // ---------- 一覧 ----------
 
+// 行の 2 行目: やるパート（短い書き方）と、いつ練習したか。動画がまだなければそれを出す
 function rowNote(song) {
-  return [subtitle(song), practicedLabel(song.practicedAt), song.myVideo ? '撮った動画あり' : ''].filter(Boolean).join(' · ');
-}
-
-function subtitle(song) {
-  if (song.parts) return song.parts;
-  if (song.tags.length) return song.tags.join(' · ');
-  if (song.artist) return song.artist;
-  return song.video ? '' : '振り動画なし';
+  return [song.parts ? shortParts(song.parts) : song.video ? '' : '振り動画なし', practicedLabel(song.practicedAt)].filter(Boolean).join(' · ');
 }
 
 function closeOpenRows(except) {
@@ -242,7 +236,8 @@ function rowEl(song, rows) {
   const content = el('div', { class: 'cell row-content', role: 'button', tabindex: '0', 'aria-label': song.title },
     thumbEl(song.video),
     el('div', { class: 'texts' },
-      el('div', { class: 't1', text: song.title }),
+      el('div', { class: 't1-row' }, el('div', { class: 't1', text: song.title }),
+        song.artist ? el('span', { class: 'row-artist', text: song.artist }) : null),
       rowNote(song) ? el('div', { class: 't2', text: rowNote(song) }) : null),
     state.editing ? handle : el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
   wrap.append(leftActs, rightActs, content);
@@ -377,29 +372,49 @@ function setKinds(kinds) {
 }
 const kindClass = (t) => `k-${kindOf(t, state.kinds)}`;
 
-// 一覧の上の丸ボタン。同じ種類の中はどれか、種類どうしは全部に当てはまる曲を出す。「タグなし」はタグが 1 つもない曲だけ
+// 一覧の上: 「すべて」と種類のボタン（Group・Generation・Genre・Artist…）。種類を押すと、その中のタグが下に開く。
+// 同じ種類の中はどれか、種類どうしは全部に当てはまる曲を出す
+let openKind = '';
 function renderTagFilter() {
   const box = document.getElementById('tag-filter');
   if (!box) return;
   const tags = tagList(state.songs, state.kinds);
   const artists = artistList(state.songs).map((a) => ARTIST_PREFIX + a);
   const keys = [...tags, ...artists];
-  state.tags = state.tags.filter((t) => keys.includes(t) || t === NO_TAG);
+  state.tags = state.tags.filter((t) => keys.includes(t));
   box.textContent = '';
   box.hidden = keys.length === 0;
   if (!keys.length) return;
-  const chip = (label, on, cls, onclick) => el('button', { type: 'button', class: `chip ${cls} ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick }, label);
-  box.append(chip('すべて', state.tags.length === 0, '', () => setTagFilter([])));
-  const none = state.tags.includes(NO_TAG);
-  box.append(chip('タグなし', none, '', () => setTagFilter(none ? [] : [NO_TAG])));
-  const rest = state.tags.filter((x) => x !== NO_TAG);
-  const toggle = (key) => { const on = rest.includes(key); setTagFilter(on ? rest.filter((x) => x !== key) : [...rest, key]); };
-  for (const k of TAG_KINDS) {
-    if (k.id === 'artist') {
-      for (const key of artists) box.append(chip(key.slice(ARTIST_PREFIX.length), rest.includes(key), 'k-artist', () => toggle(key)));
-    } else {
-      for (const t of tags.filter((x) => kindOf(x, state.kinds) === k.id)) box.append(chip(t, rest.includes(t), `k-${k.id}`, () => toggle(t)));
-    }
+  const byKind = {};
+  for (const k of TAG_KINDS) byKind[k.id] = k.id === 'artist' ? artists : tags.filter((x) => kindOf(x, state.kinds) === k.id);
+  const kinds = TAG_KINDS.filter((k) => byKind[k.id].length);
+  if (openKind && !byKind[openKind]?.length) openKind = '';
+  const label = (key) => (key.startsWith(ARTIST_PREFIX) ? key.slice(ARTIST_PREFIX.length) : key);
+  const toggle = (key) => { const on = state.tags.includes(key); setTagFilter(on ? state.tags.filter((x) => x !== key) : [...state.tags, key]); };
+  const top = el('div', { class: 'chips filter-kinds' },
+    el('button', { type: 'button', class: `chip ${state.tags.length === 0 ? 'on' : ''}`, 'aria-pressed': state.tags.length === 0 ? 'true' : 'false', onclick: () => { openKind = ''; setTagFilter([]); } }, 'すべて'),
+    kinds.map((k) => {
+      const n = byKind[k.id].filter((t) => state.tags.includes(t)).length;
+      const open = openKind === k.id;
+      return el('button', {
+        type: 'button', class: `chip kind-btn k-${k.id} ${n ? 'on' : ''} ${open ? 'open' : ''}`, 'aria-expanded': open ? 'true' : 'false', 'data-kind': k.id,
+        onclick: () => { openKind = open ? '' : k.id; renderList(); },
+      }, `${k.en}${n ? ` ${n}` : ''} ${open ? '▴' : '▾'}`);
+    }));
+  box.append(top);
+  if (openKind) {
+    box.append(el('div', { class: `chips filter-panel ${openKind === 'artist' ? 'scroll' : ''}` },
+      byKind[openKind].map((key) => el('button', {
+        type: 'button', class: `chip k-${openKind} ${state.tags.includes(key) ? 'on' : ''}`, 'aria-pressed': state.tags.includes(key) ? 'true' : 'false',
+        onclick: () => toggle(key),
+      }, label(key)))));
+  }
+  // 選んでいるタグ（閉じた種類のものも）を、下に小さく並べて外せるように
+  const picked = state.tags.filter((t) => !byKind[openKind]?.includes(t));
+  if (picked.length) {
+    box.append(el('div', { class: 'chips filter-picked' }, picked.map((key) => el('button', {
+      type: 'button', class: `chip small k-${key.startsWith(ARTIST_PREFIX) ? 'artist' : kindOf(key, state.kinds)} on`, 'aria-label': `${label(key)} を外す`, onclick: () => toggle(key),
+    }, `${label(key)} ×`))));
   }
 }
 
@@ -536,14 +551,13 @@ function openAdd() {
   const stage = stageSelect('want');
   const tags = el('input', { class: 'field-input', type: 'text', placeholder: 'girls、hiphop', autocomplete: 'off' });
   const parts = partsPicker('', () => {});
-  const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
+  const note = el('textarea', { class: 'field-input note', rows: '2', placeholder: 'コメント' });
   const chips = artistChips(artist);
   const body = el('div', {},
-    el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), chips ? el('div', { class: 'cell chips-cell' }, chips) : null),
-    el('div', { class: 'list' }, fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags))),
+    el('div', { class: 'list' }, fieldCell('曲名', title), el('label', { class: 'cell field' }, note), fieldCell('ステータス', stage)),
+    el('div', { class: 'list' }, fieldCell('アーティスト', artist), chips ? el('div', { class: 'cell chips-cell' }, chips) : null, fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags))),
     el('div', { class: 'sec', text: 'やるパート' }),
     el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
-    el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
     el('p', { class: 'footnote', text: DEMO ? 'デモでは作り物の検索で振り動画を付けます' : 'API キーが設定されていれば、「曲名 アーティスト choreography」で振り動画を探して付けます' }));
   const sheet = openSheet({
     title: '曲を追加',
@@ -977,16 +991,16 @@ function openSong(id) {
     const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'girls、hiphop', autocomplete: 'off' });
     tags.addEventListener('change', () => save({ tags: parseTags(tags.value) }));
     const parts = partsPicker(song.parts, (v) => { save({ parts: v }); renderMarks(); });
-    const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
+    const note = el('textarea', { class: 'field-input note', rows: '2', placeholder: 'コメント' });
     note.value = song.note;
     note.addEventListener('change', () => save({ note: note.value }));
 
     const groups = [
       el('div', { class: 'sec', text: '詳細' }),
-      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), artistCell, fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
+      el('div', { class: 'list' }, fieldCell('曲名', title), el('label', { class: 'cell field' }, note), fieldCell('ステータス', stage)),
+      el('div', { class: 'list' }, fieldCell('アーティスト', artist), artistCell, fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
       el('div', { class: 'sec', text: 'やるパート' }),
       el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
-      el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
     ];
     groups.push(...myVideoGroup(song));
     details.append(...groups);
@@ -1020,6 +1034,7 @@ function openSong(id) {
       const file = playInput.files && playInput.files[0];
       playInput.value = '';
       if (!file) return;
+      toast('動画を開いています…');
       openMyVideoPlayer(file, get() ? get().title : '撮った動画');
       // まだ 1 コマを貼っていなければ、ついでに貼る
       if (get() && !get().myVideo) frameFromVideo(file).then((myVideo) => { if (get()) { save({ myVideo }); renderList(); renderDetails(); } }).catch(() => {});

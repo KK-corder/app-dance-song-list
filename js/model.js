@@ -25,6 +25,11 @@ export const PART_OPTIONS = ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus
 // 2026-12-08 までの名前（読み込むときに今の名前へ直す。やるパートとパートの印の両方）
 const OLD_PART_NAMES = { イントロ: 'intro', コーラス1: 'chorus1', コーラス2: 'chorus2', ダンスブレイク: 'dance break', ラストコーラス: 'last chorus', アウトロ: 'outro', Cメロ: 'bridge' };
 export const partName = (p) => OLD_PART_NAMES[p] || p;
+// 一覧の行に出す短い書き方（曲の画面の選択肢は長い名前のまま）
+export const PART_SHORT = { intro: 'In', chorus1: 'C1', chorus2: 'C2', bridge: 'Br', 'dance break': 'DB', 'last chorus': 'LC', outro: 'Out' };
+export function shortParts(parts) {
+  return splitParts(parts).map((p) => PART_SHORT[p] || p).join('・');
+}
 
 export function normalizeRate(v) {
   const r = Number(v);
@@ -371,12 +376,12 @@ export function practicedLabel(iso, now = new Date()) {
 
 // タグの種類。色は styles.css の .k-<id>。アーティストは曲の「アーティスト」の欄から作る（タグには入れない）
 export const TAG_KINDS = [
-  { id: 'group', label: 'グループ' },
-  { id: 'gen', label: '世代' },
-  { id: 'genre', label: 'ジャンル' },
-  { id: 'artist', label: 'アーティスト' },
-  { id: 'memory', label: '思い出' },
-  { id: 'other', label: 'そのほか' },
+  { id: 'group', label: 'グループ', en: 'Group' },
+  { id: 'gen', label: '世代', en: 'Generation' },
+  { id: 'genre', label: 'ジャンル', en: 'Genre' },
+  { id: 'artist', label: 'アーティスト', en: 'Artist' },
+  { id: 'memory', label: '思い出', en: 'Memory' },
+  { id: 'other', label: 'そのほか', en: 'Other' },
 ];
 export const TAG_KIND_IDS = TAG_KINDS.map((k) => k.id);
 // 最初から出す候補（どの曲にもまだなくても、曲の画面にボタンを出す）
