@@ -5,7 +5,7 @@ import {
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
   tagList, hasAllTags, countFillTargets, applyFill, NO_TAG, renameTag,
-  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags, shortParts, sortByArtist,
+  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags, shortParts, sortByArtist, renameArtist,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -402,19 +402,13 @@ function renderTagFilter() {
       }, `${k.en}${n ? ` ${n}` : ''} ${open ? '▴' : '▾'}`);
     }));
   box.append(top);
+  // 開いた種類のタグは、下の曲がずれないよう、ボタンの下に浮かせた小さな窓に出す
   if (openKind) {
-    box.append(el('div', { class: `chips filter-panel ${openKind === 'artist' ? 'scroll' : ''}` },
+    box.append(el('div', { class: 'chips filter-panel', role: 'dialog', 'aria-label': `${TAG_KINDS.find((k) => k.id === openKind).en} で絞る` },
       byKind[openKind].map((key) => el('button', {
         type: 'button', class: `chip k-${openKind} ${state.tags.includes(key) ? 'on' : ''}`, 'aria-pressed': state.tags.includes(key) ? 'true' : 'false',
         onclick: () => toggle(key),
       }, label(key)))));
-  }
-  // 選んでいるタグ（閉じた種類のものも）を、下に小さく並べて外せるように
-  const picked = state.tags.filter((t) => !byKind[openKind]?.includes(t));
-  if (picked.length) {
-    box.append(el('div', { class: 'chips filter-picked' }, picked.map((key) => el('button', {
-      type: 'button', class: `chip small k-${key.startsWith(ARTIST_PREFIX) ? 'artist' : kindOf(key, state.kinds)} on`, 'aria-label': `${label(key)} を外す`, onclick: () => toggle(key),
-    }, `${label(key)} ×`))));
   }
 }
 
@@ -1256,6 +1250,42 @@ function tagSettings(render) {
   ];
 }
 
+// 設定の「Artist」: 押すと、全部の曲でまとめて名前を変える・消す（打ち間違いを直す）
+function artistSettings(render) {
+  const names = artistList(state.songs);
+  if (!names.length) return [];
+  const count = (a) => state.songs.filter((s) => (s.artist || '').trim() === a).length;
+  const apply = (from, to, done) => {
+    const before = state.songs;
+    const r = renameArtist(state.songs, from, to);
+    state.songs = r.songs;
+    if (!persist() && store.lastSaveError() === 'quota') { state.songs = before; toast(QUOTA_MESSAGE); return; }
+    const key = ARTIST_PREFIX + from;
+    if (state.tags.includes(key)) setTagFilter(state.tags.map((t) => (t === key ? (to ? ARTIST_PREFIX + to : '') : t)).filter(Boolean));
+    renderList(); render(); toast(done(r.changed));
+  };
+  const act = (a) => openAlert({
+    title: `アーティスト「${a}」（${count(a)} 曲）`,
+    message: '全部の曲でまとめて変えます',
+    buttons: [
+      { label: '名前を変える', onClick: () => {
+        const to = (window.prompt(`「${a}」の新しい名前`, a) || '').trim();
+        if (!to || to === a) return;
+        apply(a, to, (n) => `${n} 曲のアーティストを「${to}」にしました`);
+      } },
+      { label: '消す', style: 'destructive', onClick: () => apply(a, '', (n) => `${n} 曲のアーティストを空にしました`) },
+      { label: 'やめる', style: 'cancel' },
+    ],
+  });
+  return [
+    el('div', { class: 'sec', text: 'Artist' }),
+    el('div', { class: 'list artist-settings' }, names.map((a) => el('button', { type: 'button', class: 'cell cell-btn tag-row artist-row', onclick: () => act(a) },
+      el('span', { class: 'tag-dot k-artist', 'aria-hidden': 'true' }),
+      el('span', { text: a }), el('span', { class: 'val', text: `${count(a)} 曲` })))),
+    el('p', { class: 'footnote', text: '押すと、全部の曲でまとめて名前を変えたり消したりできます。同じ名前にすると 1 つにまとまります' }),
+  ];
+}
+
 function openSettings() {
   const body = el('div', {});
   const render = () => {
@@ -1297,6 +1327,7 @@ function openSettings() {
         el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
       ...tagSettings(render),
+      ...artistSettings(render),
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
@@ -1335,6 +1366,14 @@ function init() {
   state.tags = loadTagFilter();
   if (DEMO) document.getElementById('demo-badge').hidden = false;
 
+  // 浮かせた絞り込みの窓は、外を押すと閉じる
+  document.addEventListener('pointerdown', (e) => {
+    if (!openKind) return;
+    const box = document.getElementById('tag-filter');
+    if (box && e.target && typeof box.contains === 'function' && box.contains(e.target)) return;
+    openKind = '';
+    renderTagFilter();
+  });
   document.getElementById('add-button').addEventListener('click', openAdd);
   document.getElementById('settings-button').addEventListener('click', openSettings);
   // 12/8: 並びはアーティスト順に決めたので、手で並べ替える「編集」は出さない

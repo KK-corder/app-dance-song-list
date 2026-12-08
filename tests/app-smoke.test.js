@@ -576,8 +576,8 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   assert.match(kindBtn('group').textContent, /^Group 1/);
   pick('genre', 'hiphop');
   assert.deepEqual(rowTitles(), ['Lemon Soda Skies']);
-  // 閉じた種類で選んでいる girls は、下に小さく出て外せる
-  assert.ok($$('#tag-filter .filter-picked .chip').some((c) => c.textContent === 'girls ×'));
+  // 種類のボタンに、選んでいる数が出る（窓を閉じても残る）
+  assert.match(kindBtn('group').textContent, /^Group 1/);
   pick('genre', 'hiphop');
   pick('group', 'boys');
   assert.equal(rowTitles().length, 4, 'girls と boys は、どちらか');
@@ -599,7 +599,7 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   await boot({ storage });
   clickStage('next');
   assert.deepEqual(rowTitles(), ['Blue Hour', 'Midnight Runner', 'Gravity Waltz']);
-  assert.ok($$('#tag-filter .filter-picked .chip').some((c) => c.textContent === 'boys ×'));
+  assert.match($$('#tag-filter .kind-btn').find((b) => b.dataset.kind === 'group').textContent, /^Group 1/);
   // 設定でタグの名前をまとめて変える（押しているタグも付いてくる）・消す
   $('#settings-button').click();
   await wait(5);
@@ -714,4 +714,34 @@ test('曲の画面: アーティストを押して入れる・外す。撮った
   assert.ok(video.classList.contains('mirrored'));
   await closeAllSheets();
   assert.equal(storage.getItem(STORAGE_KEY), before, '動画は保存しない');
+});
+
+test('設定: 打ち間違えたアーティストを、全部の曲でまとめて直す・消す', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', artist: 'RIZE', stage: 'next' },
+    { id: 'b', title: 'B', artist: 'RIZE', stage: 'want' },
+    { id: 'c', title: 'C', artist: 'RIIZE', stage: 'next' },
+    { id: 'd', title: 'D', artist: 'typo', stage: 'next' },
+  ] }));
+  await boot({ search: '', storage });
+  $('#settings-button').click();
+  await wait(5);
+  const row = (a) => topSheet().querySelectorAll('.artist-row').find((b) => b.textContent.startsWith(a));
+  const origPrompt = globalThis.prompt;
+  globalThis.prompt = () => 'RIIZE';
+  row('RIZE').click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '名前を変える').click();
+  globalThis.prompt = origPrompt;
+  let songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
+  assert.deepEqual(songs.map((s) => s.artist), ['RIIZE', 'RIIZE', 'RIIZE', 'typo']);
+  row('typo').click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '消す').click();
+  songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
+  assert.equal(songs.find((s) => s.id === 'd').artist, '');
+  assert.equal(songs.find((s) => s.id === 'd').title, 'D');
+  assert.deepEqual(topSheet().querySelectorAll('.artist-row').map((b) => b.textContent.replace(/\d+ 曲$/, '')), ['RIIZE']);
+  await closeAllSheets();
+  // 段階の名前は英語
+  assert.deepEqual($$('#stage-seg .seg-label').map((n) => n.textContent), ['wish', 'next', 'done']);
 });

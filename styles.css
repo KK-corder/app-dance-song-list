@@ -277,8 +277,9 @@ html.video-full, html.video-full body { overflow: hidden; }
 /* 12/8 夜: 絞り込みは種類のボタンを押すと下に開く（横にスクロールしない） */
 .filter-kinds { flex-wrap: wrap; }
 .kind-btn.open { box-shadow: inset 0 0 0 2px var(--k); }
-.filter-panel { flex-wrap: wrap; margin-top: 8px; padding: 10px; border-radius: 12px; background: var(--cell); }
-.filter-panel.scroll { max-height: 132px; overflow-y: auto; }
+.tag-filter { position: relative; }
+.filter-panel { position: absolute; z-index: 15; left: 16px; right: 16px; top: calc(100% - 4px); flex-wrap: wrap; padding: 10px; border-radius: 14px; background: var(--cell); box-shadow: 0 8px 28px rgba(0,0,0,.22); max-height: 220px; overflow-y: auto; animation: pop-in .14s ease-out; transform-origin: top center; }
+@keyframes pop-in { from { opacity: 0; transform: scale(.96) translateY(-4px); } to { opacity: 1; transform: none; } }
 .filter-picked { flex-wrap: wrap; margin-top: 8px; }
 .chip.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
 /* 一覧の行: 曲名の横にアーティスト */
@@ -296,3 +297,7 @@ html.video-full, html.video-full body { overflow: hidden; }
 .vl-icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 22px; color: var(--blue); font-size: 22px; text-decoration: none; }
 .vl-icon:active { background: var(--fill); }
 .yt-mark { display: grid; place-items: center; width: 30px; height: 21px; border-radius: 6px; background: #FF0000; color: #fff; font-size: 11px; }
+
+/* 段階（wish・next・done）は下へスクロールしても上に残す */
+.stage-stick { position: sticky; top: var(--safe-t); z-index: 10; background: var(--bg); padding: 0 0 6px; box-shadow: 0 calc(-1 * var(--safe-t)) 0 var(--bg); }
+.stage-stick .seg { margin-bottom: 0; }

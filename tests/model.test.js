@@ -268,8 +268,8 @@ test('前の形の「練習中」「撮った」の曲は「次のスタジオ�
   assert.equal(songs.length, 5);
   assert.deepEqual(songsInStage(songs, 'next').map((s) => s.id), ['n', 'p1', 'p2', 'f']);
   assert.deepEqual(songsInStage(songs, 'next').map((s) => s.order), [0, 1, 2, 3]);
-  assert.equal(stageLabel('want'), '候補');
-  assert.equal(stageLabel('next'), '次のスタジオ');
+  assert.equal(stageLabel('want'), 'wish');
+  assert.equal(stageLabel('next'), 'next');
   // 取り込みのファイルでも同じ
   const r = parseImport(JSON.stringify({ songs: [{ title: 'A', stage: 'filmed' }] }), { now: NOW, makeId });
   assert.equal(r.songs[0].stage, 'next');

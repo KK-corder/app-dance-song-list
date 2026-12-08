@@ -6,9 +6,9 @@ export const API_KEY_STORAGE_KEY = 'dance-song-list-youtube-key';
 export const DATA_VERSION = 1;
 
 export const STAGES = [
-  { id: 'want', label: '候補' },
-  { id: 'next', label: '次のスタジオ' },
-  { id: 'posted', label: '投稿済み' },
+  { id: 'want', label: 'wish' },
+  { id: 'next', label: 'next' },
+  { id: 'posted', label: 'done' },
 ];
 // 12/8 に 5 つから 3 つにした。前の形の段階は「次のスタジオ」として読む
 export const OLD_STAGES = { practicing: 'next', filmed: 'next' };
@@ -521,4 +521,16 @@ export function sortByArtist(songs) {
     if (!ax !== !ay) return ax ? -1 : 1;
     return cmp(ax, ay) || cmp((x.title || '').trim(), (y.title || '').trim());
   });
+}
+
+// アーティストの名前を全部の曲で変える。to が空なら、その曲のアーティストを空にする
+export function renameArtist(songs, from, to, now = new Date().toISOString()) {
+  const next = String(to || '').trim();
+  let changed = 0;
+  const out = songs.map((s) => {
+    if ((s.artist || '').trim() !== from) return s;
+    changed += 1;
+    return { ...s, artist: next, updatedAt: now };
+  });
+  return { songs: out, changed };
 }
