@@ -178,3 +178,19 @@ test('速さ・反転・区間は曲ごとに保存され、閉じて開き直�
   assert.equal(p2.mirror, true);
   assert.deepEqual(p2.draft, { start: 12, end: 34.5 });
 });
+
+test('パートをくり返す: 印から次の印まで（なければ終わりまで）を区間にしてくり返しを入れる', () => {
+  const { player, practice, changes } = setup({}, 180);
+  player.seekTo(30); practice.setMark('1A');
+  player.seekTo(62); practice.setMark('コーラス1');
+  player.seekTo(10); practice.setMark('イントロ');
+  player.seekTo(100);
+  let r = practice.loopPart('1A');
+  assert.deepEqual([r.ok, r.start, r.end], [true, 30, 62]);
+  assert.deepEqual(practice.loop, { start: 30, end: 62, on: true });
+  assert.deepEqual(changes.at(-1), { loop: { start: 30, end: 62, on: true } });
+  assert.equal(Math.round(player.getCurrentTime()), 30);
+  r = practice.loopPart('コーラス1');
+  assert.deepEqual([r.start, r.end], [62, 180]); // 次の印がなければ動画の終わり
+  assert.equal(practice.loopPart('2A').ok, false);
+});

@@ -601,9 +601,14 @@ function openSong(id) {
       return el('div', { class: 'cell mark-row' },
         el('button', { type: 'button', class: `mark-jump ${has ? '' : 'unset'}`, disabled: !has, onclick: () => { practice.jumpTo(p); update(); } },
           el('span', { class: 'mark-name', text: p }), el('span', { class: 'mark-time', text: has ? formatTime(marks[p]) : '印なし' })),
-        el('button', { type: 'button', class: 'mark-set', onclick: () => { const t = practice.setMark(p); toast(`${p} を ${formatTime(t)} に付けました`); renderMarks(); } }, '今の位置にする'));
+        has ? el('button', { type: 'button', class: 'mark-set', 'aria-label': `${p} をくり返す`, onclick: () => {
+          const r = practice.loopPart(p);
+          if (!r.ok) { toast(r.message); return; }
+          toast(`${p}（${formatTime(r.start)}–${formatTime(r.end)}）をくり返します`); update();
+        } }, '🔁') : null,
+        el('button', { type: 'button', class: 'mark-set', onclick: () => { const t = practice.setMark(p); toast(`${p} を ${formatTime(t)} に付けました`); renderMarks(); } }, '今の位置'));
     })),
-    el('p', { class: 'footnote', text: '動画をそのパートの頭まで進めて「今の位置にする」を押すと、次からパートの名前を押すだけで飛べます' }));
+    el('p', { class: 'footnote', text: '動画をそのパートの頭まで進めて「今の位置」を押すと、名前を押すだけで飛べます。🔁 で次の印までをくり返します' }));
   }
 
   function teardown() {

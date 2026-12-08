@@ -55,6 +55,20 @@ export function createPractice({ player, song, onChange = () => {} }) {
       onChange({ marks: { ...marks } });
       return marks[key];
     },
+    // そのパートの印から、次の印（なければ動画の終わり）までをくり返す
+    loopPart(part) {
+      if (!Object.hasOwn(marks, part)) return { ok: false, message: '先に「今の位置にする」で印を付けてください' };
+      const start = marks[part];
+      const later = Object.values(marks).filter((t) => t > start + 0.05).sort((a, b) => a - b);
+      const d = player.getDuration();
+      const end = later.length ? later[0] : d;
+      if (!(end > start)) return { ok: false, message: 'この印のあとに動画が残っていません' };
+      loop = { start, end, on: true };
+      draft = { start, end };
+      onChange({ loop: { ...loop } });
+      player.seekTo(start);
+      return { ok: true, start, end };
+    },
     jumpTo(part) {
       if (!Object.hasOwn(marks, part)) return false;
       player.seekTo(marks[part]);
