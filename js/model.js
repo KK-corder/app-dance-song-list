@@ -21,7 +21,10 @@ export const RATE_CHOICES = [0.25, 0.5, 0.75, 1, 1.25, 1.5];
 const RATE_MIN = 0.25;
 const RATE_MAX = 2;
 // やるパートの選択肢（本人 2026-12-08）。保存は「1A・コーラス1」の文字
-export const PART_OPTIONS = ['イントロ', '1A', '1B', 'コーラス1', '2A', '2B', 'コーラス2', 'Cメロ', 'ダンスブレイク', 'ラストコーラス', 'アウトロ'];
+export const PART_OPTIONS = ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'Cメロ', 'dance break', 'last chorus', 'outro'];
+// 2026-12-08 までの名前（読み込むときに今の名前へ直す。やるパートとパートの印の両方）
+const OLD_PART_NAMES = { イントロ: 'intro', コーラス1: 'chorus1', コーラス2: 'chorus2', ダンスブレイク: 'dance break', ラストコーラス: 'last chorus', アウトロ: 'outro' };
+export const partName = (p) => OLD_PART_NAMES[p] || p;
 
 export function normalizeRate(v) {
   const r = Number(v);
@@ -32,8 +35,11 @@ export function normalizeRate(v) {
 
 export function splitParts(v) {
   const out = [];
-  for (const t of String(v || '').split(/[・,、，\s]+/)) {
-    const s = t.trim();
+  // 空白を含む名前（dance break・last chorus）は 1 つのまま
+  let str = String(v || '');
+  for (const p of PART_OPTIONS) if (p.includes(' ')) str = str.split(p).join(p.replace(/ /g, '\u0002'));
+  for (const t of str.split(/[・,、，\s]+/)) {
+    const s = partName(t.replace(/\u0002/g, ' ').trim());
     if (s && !out.includes(s)) out.push(s);
   }
   return out;
@@ -66,7 +72,7 @@ export function normalizeMarks(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   const out = {};
   for (const [k, t] of Object.entries(v).slice(0, 30)) {
-    const key = String(k).trim();
+    const key = partName(String(k).trim());
     const sec = Number(t);
     if (!key || key.length > 20 || !Number.isFinite(sec) || sec < 0) continue;
     out[key] = Math.round(sec * 10) / 10;
@@ -113,10 +119,11 @@ export function normalizeVideo(v) {
 export function parseTags(v) {
   let list = [];
   if (Array.isArray(v)) list = v.filter((x) => typeof x === 'string');
-  else if (typeof v === 'string') list = v.split(/[,、，\s]+/);
+  // 区切りは読点・カンマ・改行と【】の前後だけ（new school のように空白を含むタグがあるので、空白では切らない）
+  else if (typeof v === 'string') list = v.split(/[,、，\n]+|(?<=】)\s+|\s+(?=【)/);
   const out = [];
   for (const t of list) {
-    const s = t.trim().replace(/^【(.*)】$/, '$1').trim();
+    const s = t.trim().replace(/^【(.*)】$/, '$1').trim().replace(/\s+/g, ' ');
     if (s && !out.includes(s)) out.push(s);
   }
   return out;
@@ -306,13 +313,14 @@ export function removeSong(songs, id) {
 
 // ---- 書き出し・読み込み ----
 
-export function buildExport(songs, now = new Date().toISOString()) {
+export function buildExport(songs, now = new Date().toISOString(), tagKinds = {}) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
   const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt', 'practicedAt'];
   return {
     version: DATA_VERSION,
     exportedAt: now,
     songs: songs.map((s) => Object.fromEntries(allowed.map((k) => [k, s[k]]))),
+    tagKinds: normalizeTagKinds(tagKinds),
   };
 }
 
@@ -327,7 +335,7 @@ export function parseImport(textValue, opts = {}) {
   const list = Array.isArray(data) ? data : data && Array.isArray(data.songs) ? data.songs : null;
   if (!list) return { ok: false, error: '曲の一覧（songs）が見つかりませんでした' };
   const { songs, skipped } = normalizeSongs(list, opts);
-  return { ok: true, songs, skipped, counts: countByStage(songs) };
+  return { ok: true, songs, skipped, counts: countByStage(songs), tagKinds: normalizeTagKinds(data && data.tagKinds) };
 }
 
 export function applyImport(existing, imported, mode, { makeId = newId } = {}) {
@@ -361,27 +369,93 @@ export function practicedLabel(iso, now = new Date()) {
 
 // ---- タグで絞る ----
 
-// 先に並べるタグ（girls・boys）。ほかは多い順
-export const LEAD_TAGS = ['girls', 'boys'];
-// 曲の画面で、どの曲にもまだなくても出すジャンルの候補
-export const GENRE_TAGS = ['ヒップホップ', 'ジャズ', 'ハウス', 'ロック', 'ポップ', 'ワック', 'ヒール'];
+// タグの種類。色は styles.css の .k-<id>。アーティストは曲の「アーティスト」の欄から作る（タグには入れない）
+export const TAG_KINDS = [
+  { id: 'group', label: 'グループ' },
+  { id: 'gen', label: '世代' },
+  { id: 'genre', label: 'ジャンル' },
+  { id: 'artist', label: 'アーティスト' },
+  { id: 'memory', label: '思い出' },
+  { id: 'other', label: 'そのほか' },
+];
+export const TAG_KIND_IDS = TAG_KINDS.map((k) => k.id);
+// 最初から出す候補（どの曲にもまだなくても、曲の画面にボタンを出す）
+export const PRESET_TAGS = {
+  group: ['girls', 'boys'],
+  gen: ['1st', '2nd', '3rd', '4th', '5th'],
+  genre: ['hiphop', 'tutting', 'shuffle', 'rock', 'new school', 'old school', 'waacking', 'house', 'floor'],
+  memory: ['mob', 'emozemi', 'kofu-fes'],
+};
 // 一覧の上の「タグなし」（どのタグも付いていない曲だけ）
 export const NO_TAG = '\u0000タグなし';
+// 一覧の上のアーティストの丸ボタン（曲の「アーティスト」の欄で絞る）
+export const ARTIST_PREFIX = '\u0001artist:';
 
-export function tagList(songs) {
-  const n = new Map();
-  for (const s of songs || []) for (const t of s.tags || []) n.set(t, (n.get(t) || 0) + 1);
-  const lead = LEAD_TAGS.filter((t) => n.has(t));
-  const rest = [...n.keys()].filter((t) => !LEAD_TAGS.includes(t)).sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b, 'ja'));
-  return [...lead, ...rest];
+// タグの種類: 本人が決めたもの → 候補 → そのほか
+export function kindOf(tag, kinds = {}) {
+  if (kinds && TAG_KIND_IDS.includes(kinds[tag]) && kinds[tag] !== 'artist') return kinds[tag];
+  for (const [k, list] of Object.entries(PRESET_TAGS)) if (list.includes(tag)) return k;
+  return 'other';
 }
 
-// 選んだタグを全部持つ曲だけ（何も選んでいなければ全部）
-export function hasAllTags(song, picked) {
+export function normalizeTagKinds(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [tag, kind] of Object.entries(v).slice(0, 500)) {
+    const t = parseTags(String(tag))[0];
+    if (t && TAG_KIND_IDS.includes(kind) && kind !== 'artist') out[t] = kind;
+  }
+  return out;
+}
+
+// 曲に付いているタグを、種類の順・候補の順・多い順に
+export function tagList(songs, kinds = {}) {
+  const n = new Map();
+  for (const s of songs || []) for (const t of s.tags || []) n.set(t, (n.get(t) || 0) + 1);
+  const rank = (t) => {
+    const k = kindOf(t, kinds);
+    const p = (PRESET_TAGS[k] || []).indexOf(t);
+    return [TAG_KIND_IDS.indexOf(k), p < 0 ? 999 : p];
+  };
+  return [...n.keys()].sort((a, b) => {
+    const [ka, pa] = rank(a); const [kb, pb] = rank(b);
+    return ka - kb || pa - pb || n.get(b) - n.get(a) || a.localeCompare(b, 'ja');
+  });
+}
+
+// 曲の画面に出すタグ（候補＋使っているもの＋本人が種類を決めたもの）を種類ごとに
+export function tagsByKind(songs, kinds = {}) {
+  const used = tagList(songs, kinds);
+  const out = Object.fromEntries(TAG_KIND_IDS.filter((k) => k !== 'artist').map((k) => [k, [...(PRESET_TAGS[k] || [])]]));
+  for (const t of [...used, ...Object.keys(kinds || {})]) {
+    const k = kindOf(t, kinds);
+    if (!out[k].includes(t)) out[k].push(t);
+  }
+  return out;
+}
+
+// 前に入れたアーティストを全部（名前の順）
+export function artistList(songs) {
+  return [...new Set((songs || []).map((s) => (typeof s.artist === 'string' ? s.artist.trim() : '')).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'ja', { sensitivity: 'base' }));
+}
+
+// 絞り込み: 同じ種類の中はどれか 1 つ（girls か boys）、種類どうしは全部（girls かつ hiphop）
+export function hasAllTags(song, picked, kinds = {}) {
   if (!picked || !picked.length) return true;
   const tags = song.tags || [];
   if (picked.includes(NO_TAG)) return tags.length === 0;
-  return picked.every((t) => tags.includes(t));
+  const groups = new Map();
+  for (const p of picked) {
+    const k = p.startsWith(ARTIST_PREFIX) ? 'artist' : kindOf(p, kinds);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  }
+  const artist = typeof song.artist === 'string' ? song.artist.trim() : '';
+  for (const list of groups.values()) {
+    if (!list.some((p) => (p.startsWith(ARTIST_PREFIX) ? p.slice(ARTIST_PREFIX.length) === artist : tags.includes(p)))) return false;
+  }
+  return true;
 }
 
 // ---- 同じ曲名の曲に、アーティスト（空のときだけ）とタグを足す ----

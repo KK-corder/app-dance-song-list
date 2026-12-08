@@ -2,7 +2,7 @@
 :root {
   color-scheme: light dark;
   --bg: #F2F2F7; --cell: #FFFFFF; --label: #000; --label2: rgba(60,60,67,.6); --label3: rgba(60,60,67,.3);
-  --sep: rgba(60,60,67,.29); --fill: rgba(118,118,128,.12); --blue: #007AFF; --red: #FF3B30; --orange: #FF9500; --green: #34C759;
+  --sep: rgba(60,60,67,.29); --fill: rgba(118,118,128,.12); --blue: #007AFF; --red: #FF3B30; --orange: #FF9500; --green: #34C759; --pink: #FF2D55; --purple: #AF52DE; --teal: #30B0C7;
   --gray: #8E8E93; --bar: rgba(249,249,249,.94); --alert: rgba(242,242,242,.96); --thumb: linear-gradient(135deg,#c7c7cc,#aeaeb2);
   --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
@@ -10,7 +10,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #000; --cell: #1C1C1E; --label: #fff; --label2: rgba(235,235,245,.6); --label3: rgba(235,235,245,.3);
-    --sep: rgba(84,84,88,.6); --fill: rgba(118,118,128,.24); --blue: #0A84FF; --red: #FF453A; --orange: #FF9F0A; --green: #30D158;
+    --sep: rgba(84,84,88,.6); --fill: rgba(118,118,128,.24); --blue: #0A84FF; --red: #FF453A; --orange: #FF9F0A; --green: #30D158; --pink: #FF375F; --purple: #BF5AF2; --teal: #40C8E0;
     --gray: #8E8E93; --bar: rgba(30,30,30,.94); --alert: rgba(44,44,46,.96); --thumb: linear-gradient(135deg,#48484a,#3a3a3c);
   }
 }
@@ -254,3 +254,17 @@ html.video-full, html.video-full body { overflow: hidden; }
 .tag-filter .chip { flex: none; min-height: 32px; padding: 5px 12px; }
 .tag-filter[hidden] { display: none; }
 .tag-row { display: flex; color: var(--label); }
+
+/* タグの種類ごとの色（グループ: ピンク・世代: オレンジ・ジャンル: 緑・アーティスト: 紫・思い出: 水色・そのほか: 灰） */
+.k-group { --k: var(--pink); }
+.k-gen { --k: var(--orange); }
+.k-genre { --k: var(--green); }
+.k-artist { --k: var(--purple); }
+.k-memory { --k: var(--teal); }
+.k-other { --k: var(--gray); }
+.chip[class*="k-"] { color: var(--k); background: color-mix(in srgb, var(--k) 14%, transparent); }
+.chip[class*="k-"].on { background: var(--k); color: #fff; }
+.chip.chip-add { min-width: 44px; font-weight: 600; }
+.tag-kind + .tag-kind { margin-top: 10px; }
+.tag-kind-label { font-size: 13px; color: var(--label2); margin-bottom: 6px; }
+.tag-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--k); flex: none; margin-right: 10px; align-self: center; }

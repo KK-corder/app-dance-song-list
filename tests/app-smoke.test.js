@@ -83,7 +83,7 @@ test('デモ: 3 つの段階を切り替えると各段階の曲が出て、数�
     assert.match($('#section-head').textContent, new RegExp(`· ${segCounts()[i]} 曲`));
   });
   const input = $('#search-input');
-  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['ブレイク', 'next', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
+  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['break', 'next', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
     input.value = q;
     input.dispatchEvent(new FakeEvent('input'));
     clickStage(stage);
@@ -236,11 +236,11 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
     btn((b) => b.dataset.rate === r).click();
     assert.equal(player.getRate(), Number(r));
   }
-  // パートの印（この曲のやるパートは コーラス2）
+  // パートの印（この曲のやるパートは chorus2）
   player.seekTo(42);
   btn((b) => b.classList.contains('mark-set')).click();
   player.seekTo(3);
-  btn((b) => b.classList.contains('mark-jump') && b.textContent.includes('コーラス2')).click();
+  btn((b) => b.classList.contains('mark-jump') && b.textContent.includes('chorus2')).click();
   assert.equal(Math.round(player.getCurrentTime()), 42);
   player.seekTo(5);
   btn((b) => b.getAttribute('aria-label') === '左右反転（鏡）').click();
@@ -503,8 +503,8 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   artistChips[0].click();
   assert.equal(fields[1].value, name);
   const partChips = () => sheet.querySelectorAll('.parts-picker .chip');
-  assert.deepEqual(partChips().map((c) => c.textContent), ['イントロ', '1A', '1B', 'コーラス1', '2A', '2B', 'コーラス2', 'Cメロ', 'ダンスブレイク', 'ラストコーラス', 'アウトロ']);
-  partChips().find((c) => c.textContent === 'コーラス1').click();
+  assert.deepEqual(partChips().map((c) => c.textContent), ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'Cメロ', 'dance break', 'last chorus', 'outro']);
+  partChips().find((c) => c.textContent === 'chorus1').click();
   partChips().find((c) => c.textContent === '1A').click();
   partChips().find((c) => c.textContent === '2B').click();
   partChips().find((c) => c.textContent === '2B').click(); // もう一度押すと外れる
@@ -513,7 +513,7 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   await wait(700);
   const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === '選ぶだけの曲');
   assert.equal(saved.artist, name);
-  assert.equal(saved.parts, '1A・コーラス1'); // 選択肢の順に並ぶ
+  assert.equal(saved.parts, '1A・chorus1'); // 選択肢の順に並ぶ
   await closeAllSheets();
 });
 
@@ -573,14 +573,19 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   chips().find((c) => c.textContent === 'girls').click();
   assert.deepEqual(rowTitles(), ['Lemon Soda Skies', 'Paper Planes Again']);
   assert.equal(Number($$('#stage-seg .seg-count')[0].textContent), 1, '段階の数も絞った数');
-  chips().find((c) => c.textContent === 'ヒップホップ').click();
+  chips().find((c) => c.textContent === 'hiphop').click();
   assert.deepEqual(rowTitles(), ['Lemon Soda Skies']);
+  chips().find((c) => c.textContent === 'hiphop').click();
+  chips().find((c) => c.textContent === 'boys').click();
+  assert.equal(rowTitles().length, 4, 'girls と boys は、どちらか');
   chips().find((c) => c.textContent === 'すべて').click();
   assert.equal(rowTitles().length, all);
   $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Blue Hour').querySelector('.row-content').click();
   await wait(5);
   const tagBtns = () => topSheet().querySelectorAll('.tag-chips .chip').map((c) => c.textContent);
-  assert.ok(['ジャズ', 'ハウス', 'ヒール'].every((g) => tagBtns().includes(g)), 'ジャンルの候補は最初から出る');
+  assert.ok(['hiphop', 'tutting', 'floor', '1st', '5th', 'kofu-fes', 'emozemi'].every((g) => tagBtns().includes(g)), '候補は最初から出る');
+  assert.deepEqual(topSheet().querySelectorAll('.tag-kind-label').map((n) => n.textContent), ['グループ', '世代', 'ジャンル', '思い出', 'そのほか']);
+  assert.ok(topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'floor').className.includes('k-genre'));
   topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'boys').click();
   const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === 'Blue Hour');
   assert.deepEqual(saved.tags, ['boys']);
@@ -608,8 +613,29 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '消す').click();
   songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;
   assert.equal(songs.filter((s) => s.tags.includes('mobHP')).length, 0);
-  assert.deepEqual(songs.find((s) => s.title === 'Lemon Soda Skies').tags, ['girls', 'ヒップホップ']);
+  assert.deepEqual(songs.find((s) => s.title === 'Lemon Soda Skies').tags, ['girls', '5th', 'hiphop']);
+  // 種類を変えると、色（丸ボタンの種類）が変わる
+  topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('Choreo')).click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '種類を変える').click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '思い出').click();
+  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'Choreo').className.includes('k-memory'));
   await closeAllSheets();
+  // 曲の画面の ＋ で、その種類の新しいタグを作って付ける
+  $$('#tag-filter .chip').find((c) => c.textContent === 'すべて').click();
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Static Bloom').querySelector('.row-content').click();
+  await wait(5);
+  globalThis.prompt = () => 'jazz funk';
+  topSheet().querySelectorAll('.chip-add').find((b) => b.className.includes('k-genre')).click();
+  globalThis.prompt = origPrompt;
+  songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;
+  assert.deepEqual(songs.find((s) => s.title === 'Static Bloom').tags, ['jazz funk']);
+  await closeAllSheets();
+  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'jazz funk').className.includes('k-genre'));
+  // アーティストの丸ボタン（紫）でも絞れる
+  const art = $$('#tag-filter .chip').find((c) => c.textContent === 'Neon Harbor');
+  assert.ok(art.className.includes('k-artist'));
+  art.click();
+  assert.deepEqual(rowTitles(), ['Midnight Runner']);
   $$('#tag-filter .chip').find((c) => c.textContent === 'すべて').click();
 });
 

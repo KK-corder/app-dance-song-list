@@ -7,6 +7,7 @@ import {
   stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
   joinParts, splitParts, knownArtists,
   practicedLabel, tagList, hasAllTags, applyFill, countFillTargets,
+  kindOf, tagsByKind, artistList, ARTIST_PREFIX, NO_TAG,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -94,6 +95,7 @@ test('動画は 11 文字の id のものだけ残す', () => {
 test('タグは配列でも文字（、や , 区切り）でも読み、【】を外す', () => {
   assert.deepEqual(parseTags('スタジオ、Choreo, 【mobHP】 スタジオ'), ['スタジオ', 'Choreo', 'mobHP']);
   assert.deepEqual(parseTags(['a', ' b ', 3, 'a']), ['a', 'b']);
+  assert.deepEqual(parseTags('new school、old  school, hiphop'), ['new school', 'old school', 'hiphop'], '空白を含むタグは切らない');
 });
 
 test('段階ごとの数と、検索（曲名・パート・タグ・メモ）', () => {
@@ -103,10 +105,10 @@ test('段階ごとの数と、検索（曲名・パート・タグ・メモ）',
   assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), 12);
   const find = (q) => songs.filter((s) => matchesQuery(s, q)).map((s) => s.title);
   assert.deepEqual(find('midnight'), ['Midnight Runner']); // 曲名（大文字小文字を区別しない）
-  assert.deepEqual(find('ブレイク'), ['Gravity Waltz']); // やるパート
+  assert.deepEqual(find('break'), ['Gravity Waltz']); // やるパート
   assert.ok(find('mobHP').includes('Lemon Soda Skies')); // タグ
   assert.deepEqual(find('撮り直す'), ['Static Bloom']); // メモ
-  assert.deepEqual(find('スタジオ コーラス').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
+  assert.deepEqual(find('スタジオ chorus').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
   const filtered = countByStage(songs, 'スタジオ');
   assert.equal(Object.values(filtered).reduce((a, b) => a + b, 0), find('スタジオ').length);
 });
@@ -289,10 +291,15 @@ test('撮った動画の 1 コマは JPEG の data URL で上限以下のもの�
 });
 
 test('やるパートは選択肢の順に並び、選択肢にない前の文字は後ろに残る。アーティストの候補は多い順', () => {
-  assert.equal(joinParts(['コーラス1', '1A']), '1A・コーラス1');
+  assert.equal(joinParts(['chorus1', '1A']), '1A・chorus1');
+  // 前のカタカナの名前は今の名前に直る（やるパートとパートの印の両方）。空白を含む名前は切らない
+  const old = normalizeSong({ title: 't', parts: 'ラストコーラス・イントロ・ダンスブレイク', marks: { イントロ: 3, コーラス1: 40 } });
+  assert.equal(old.parts, 'intro・dance break・last chorus');
+  assert.deepEqual(old.marks, { intro: 3, chorus1: 40 });
+  assert.deepEqual(splitParts('dance break・last chorus'), ['dance break', 'last chorus']);
   assert.equal(joinParts('サビだけ・1A'), '1A・サビだけ');
-  assert.deepEqual(splitParts('1A・ コーラス1、1A'), ['1A', 'コーラス1']);
-  assert.equal(normalizeSong({ title: 't', parts: 'コーラス1・1A' }).parts, '1A・コーラス1');
+  assert.deepEqual(splitParts('1A・ chorus1、1A'), ['1A', 'chorus1']);
+  assert.equal(normalizeSong({ title: 't', parts: 'chorus1・1A' }).parts, '1A・chorus1');
   const songs = [
     { artist: 'B', updatedAt: '2026-12-01' }, { artist: 'A', updatedAt: '2026-12-02' },
     { artist: 'B', updatedAt: '2026-12-03' }, { artist: '', updatedAt: '2026-12-04' }, { artist: 'C', updatedAt: '2026-12-05' },
@@ -302,7 +309,7 @@ test('やるパートは選択肢の順に並び、選択肢にない前の文�
 });
 
 test('パートの印は名前と秒だけ残し、書き出し→読み込みで戻る', () => {
-  const s = normalizeSong({ title: 't', marks: { '1A': 32.27, '': 3, 'コーラス1': -1, x: 'a', ['長'.repeat(21)]: 4 } });
+  const s = normalizeSong({ title: 't', marks: { '1A': 32.27, '': 3, 'chorus1': -1, x: 'a', ['長'.repeat(21)]: 4 } });
   assert.deepEqual(s.marks, { '1A': 32.3 });
   assert.deepEqual(normalizeSong({ title: 't', marks: [1, 2] }).marks, {});
   const back = parseImport(JSON.stringify(buildExport([s], NOW)), { now: NOW });
@@ -321,16 +328,38 @@ test('最後に練習した日: 前の形は空、今日・昨日・n 日前の�
   assert.equal(back.songs[0].practicedAt, '2026-12-05T10:00:00.000Z');
 });
 
-test('タグで絞る: girls・boys を先に、ほかは多い順。選んだタグを全部持つ曲だけ', () => {
+test('タグで絞る: 種類の順（グループ・世代・ジャンル・思い出・そのほか）。同じ種類はどれか、種類どうしは全部。アーティストでも絞れる', () => {
   const songs = [
-    normalizeSong({ title: 'a', tags: ['Choreo', 'boys'] }),
-    normalizeSong({ title: 'b', tags: ['Choreo', 'girls', 'ヒップホップ'] }),
-    normalizeSong({ title: 'c', tags: ['girls'] }),
+    normalizeSong({ title: 'a', artist: 'NCT', tags: ['Choreo', 'boys', 'kofu-fes', '4th'] }),
+    normalizeSong({ title: 'b', artist: 'RIIZE', tags: ['Choreo', 'girls', 'hiphop'] }),
+    normalizeSong({ title: 'c', tags: ['girls', 'house', '自分の'] }),
   ];
-  assert.deepEqual(tagList(songs), ['girls', 'boys', 'Choreo', 'ヒップホップ']);
-  assert.deepEqual(songs.filter((s) => hasAllTags(s, ['girls'])).map((s) => s.title), ['b', 'c']);
-  assert.deepEqual(songs.filter((s) => hasAllTags(s, ['girls', 'Choreo'])).map((s) => s.title), ['b']);
-  assert.equal(songs.filter((s) => hasAllTags(s, [])).length, 3);
+  const kinds = { 自分の: 'memory' };
+  assert.deepEqual(tagList(songs, kinds), ['girls', 'boys', '4th', 'hiphop', 'house', 'kofu-fes', '自分の', 'Choreo']);
+  assert.equal(kindOf('自分の', kinds), 'memory');
+  assert.equal(kindOf('自分の'), 'other');
+  assert.equal(kindOf('floor'), 'genre');
+  const pick = (p) => songs.filter((s) => hasAllTags(s, p, kinds)).map((s) => s.title);
+  assert.deepEqual(pick(['girls']), ['b', 'c']);
+  assert.deepEqual(pick(['girls', 'boys']), ['a', 'b', 'c'], '同じ種類はどれか');
+  assert.deepEqual(pick(['girls', 'hiphop']), ['b'], '種類どうしは全部');
+  assert.deepEqual(pick(['hiphop', 'house']), ['b', 'c']);
+  assert.deepEqual(pick([ARTIST_PREFIX + 'NCT', ARTIST_PREFIX + 'RIIZE']), ['a', 'b']);
+  assert.deepEqual(pick([ARTIST_PREFIX + 'RIIZE', 'girls']), ['b']);
+  assert.deepEqual(pick([NO_TAG]), []);
+  assert.equal(pick([]).length, 3);
+  assert.deepEqual(artistList(songs), ['NCT', 'RIIZE']);
+  const byKind = tagsByKind(songs, kinds);
+  assert.deepEqual(byKind.gen, ['1st', '2nd', '3rd', '4th', '5th']);
+  assert.ok(byKind.memory.includes('自分の') && byKind.memory.includes('mob'));
+  assert.deepEqual(byKind.other, ['Choreo']);
+});
+
+test('タグの種類は書き出しに入り、読み込みで戻る（形の違うものは捨てる）', () => {
+  const out = buildExport([normalizeSong({ title: 't', tags: ['x'] })], NOW, { x: 'genre', y: 'artist', z: 'nope' });
+  assert.deepEqual(out.tagKinds, { x: 'genre' });
+  assert.deepEqual(parseImport(JSON.stringify(out)).tagKinds, { x: 'genre' });
+  assert.deepEqual(parseImport(JSON.stringify({ songs: [] })).tagKinds, {});
 });
 
 test('同じ曲名に足す: アーティストは空のときだけ・タグは足す・ほかは変えない・曲は増えない', () => {
