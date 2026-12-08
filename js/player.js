@@ -1,7 +1,7 @@
 // プレーヤー: YouTube の埋め込み（IFrame Player API）と、デモ・テスト用の作り物
 // どちらも同じ形: play・pause・isPlaying・isEnded・getCurrentTime・getDuration・seekTo・setRate・getRate・
 // getAvailableRates・setMirror・render・destroy
-import { RATES, formatTime } from './model.js';
+import { RATE_CHOICES, formatTime } from './model.js';
 
 const IFRAME_API_URL = 'https://www.youtube.com/iframe_api';
 
@@ -55,7 +55,7 @@ export function createFakePlayer({ container = null, duration = 180, clock = def
     },
     setRate(r) { calls.push(['setRate', r]); base = cur(); startedAt = clock(); rate = r; },
     getRate() { return rate; },
-    getAvailableRates() { return RATES.slice(); },
+    getAvailableRates() { return [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]; }, // YouTube の埋め込みと同じ
     setMirror(on) {
       calls.push(['setMirror', !!on]);
       mirror = !!on;
@@ -138,7 +138,7 @@ export function createYouTubePlayer({ container, videoId, onReady = () => {}, on
     getRate() { return Number(call('getPlaybackRate')) || rate; },
     getAvailableRates() {
       const a = call('getAvailablePlaybackRates');
-      return Array.isArray(a) ? RATES.filter((r) => a.includes(r)) : [];
+      return Array.isArray(a) ? RATE_CHOICES.filter((r) => a.includes(r)) : [];
     },
     setMirror(on) { container.classList.toggle('mirrored', !!on); },
     render() {},

@@ -231,12 +231,8 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   assert.equal(Math.round(player.getCurrentTime()), 5);
   btn((b) => b.getAttribute('aria-label') === '再生').click();
   assert.equal(player.isPlaying(), true);
-  // つまみで 0.85
-  const range = sheet.querySelector('.rate-range');
-  range.value = '0.85';
-  range.dispatchEvent(new FakeEvent('input'));
-  assert.equal(player.getRate(), 0.85);
-  for (const r of ['0.5', '0.75', '1', '0.75']) {
+  assert.equal(sheet.querySelector('.rate-range'), null); // つまみはなくした
+  for (const r of ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '0.75']) {
     btn((b) => b.dataset.rate === r).click();
     assert.equal(player.getRate(), Number(r));
   }

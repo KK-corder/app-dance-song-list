@@ -1,5 +1,5 @@
 // 練習用の再生の操作（5 秒戻す・送る・速さ・反転・区間のくり返し）。プレーヤーは本物でも作り物でもよい
-import { RATES, normalizeRate, normalizeMarks } from './model.js';
+import { RATE_CHOICES, normalizeRate, normalizeMarks } from './model.js';
 
 export const SKIP_SECONDS = 5;
 
@@ -26,7 +26,7 @@ export function createPractice({ player, song, onChange = () => {} }) {
 
   function availableRates() {
     const a = player.getAvailableRates();
-    return RATES.filter((r) => a.includes(r));
+    return RATE_CHOICES.filter((r) => a.includes(r));
   }
 
   // プレーヤーの準備ができたら呼ぶ（保存した速さ・反転を戻す）

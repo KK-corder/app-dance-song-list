@@ -1,6 +1,6 @@
 // 画面。外から来た文字（曲名・動画の題・チャンネル）は全部 textContent／テキストノードで入れる（HTML として解釈させる書き方を使わない）
 import {
-  STAGES, QUICK_RATES, RATE_MIN, RATE_MAX, RATE_STEP, PART_OPTIONS, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
+  STAGES, RATE_CHOICES, PART_OPTIONS, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
@@ -700,13 +700,10 @@ function openSong(id) {
     const loopLabel = el('span', { class: 'loop-label' });
     const dur = el('span', { text: '0:00' });
     const playBtn = el('button', { type: 'button', class: 'play', 'aria-label': '再生', onclick: () => { practice.togglePlay(); update(); } }, '▶︎');
-    const rateBtns = QUICK_RATES.map((r) => el('button', {
+    const rateBtns = RATE_CHOICES.map((r) => el('button', {
       type: 'button', class: 'seg-item', 'data-rate': String(r),
-      onclick: () => { if (practice.setRate(r)) { rateRange.value = String(practice.rate); update(); } },
+      onclick: () => { if (practice.setRate(r)) update(); },
     }, el('span', { class: 'seg-label', text: String(r) })));
-    const rateRange = el('input', { type: 'range', class: 'rate-range', min: String(RATE_MIN), max: String(RATE_MAX), step: String(RATE_STEP), value: String(practice.rate), 'aria-label': '速さ' });
-    const rateLabel = el('span', { class: 'rate-label' });
-    rateRange.addEventListener('input', () => { practice.setRate(Number(rateRange.value)); update(); });
     const mirrorSw = el('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '左右反転（鏡）', onclick: () => { practice.setMirror(!practice.mirror); update(); } });
     const loopSw = el('button', {
       type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '区間をくり返す',
@@ -722,14 +719,14 @@ function openSong(id) {
         playBtn,
         el('button', { type: 'button', class: 'skip', 'aria-label': '5 秒送る', onclick: () => { practice.forward(); update(); } }, el('i', { text: '↻' }), '5秒')),
       el('button', { type: 'button', class: 'pill-btn full-open', onclick: () => setFull(true) }, '全画面で見る'),
-      el('div', { class: 'rate-row' }, el('span', { class: 'rate-title', text: '速さ' }), rateRange, rateLabel),
-      el('div', { class: 'seg rates', role: 'group', 'aria-label': 'よく使う速さ' }, rateBtns),
+      el('div', { class: 'sec', text: '速さ' }),
+      el('div', { class: 'seg rates', role: 'group', 'aria-label': '速さ' }, rateBtns),
       el('div', { class: 'list' },
         el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirrorSw),
         el('div', { class: 'cell' }, el('span', { text: '区間をくり返す' }), loopSw),
         el('div', { class: 'cell marks' }, markStart, markEnd)),
       marksBox);
-    ui = { range, loopBar, played, cur, loopLabel, dur, playBtn, rateBtns, rateRange, rateLabel, mirrorSw, loopSw, markStart, markEnd };
+    ui = { range, loopBar, played, cur, loopLabel, dur, playBtn, rateBtns, mirrorSw, loopSw, markStart, markEnd };
     renderMarks();
     update();
   }
@@ -747,10 +744,10 @@ function openSong(id) {
     ui.playBtn.textContent = playing ? '❚❚' : '▶︎';
     ui.playBtn.setAttribute('aria-label', playing ? '一時停止' : '再生');
     if (fullPlay) { fullPlay.textContent = playing ? '❚❚' : '▶︎'; fullPlay.setAttribute('aria-label', playing ? '一時停止' : '再生'); }
-    const actual = practice.actualRate();
-    ui.rateLabel.textContent = Math.abs(actual - practice.rate) > 0.001 ? `${practice.rate.toFixed(2)}（この動画は ${actual}）` : `${practice.rate.toFixed(2)} 倍`;
+    const avail = practice.availableRates();
     ui.rateBtns.forEach((b) => {
       const r = Number(b.dataset.rate);
+      b.disabled = avail.length > 0 && !avail.includes(r);
       b.classList.toggle('on', r === practice.rate);
       b.setAttribute('aria-pressed', r === practice.rate ? 'true' : 'false');
     });
@@ -997,6 +994,12 @@ function openSettings() {
         el('li', { text: '「認証情報」→「API キー」を作り、ウェブサイトを https://kk-corder.github.io/* に、API を YouTube Data API v3 だけに制限する' }),
         el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
+      DEMO ? null : el('div', { class: 'sec', text: 'YouTube のアカウント（試し）' }),
+      DEMO ? null : el('div', { class: 'list' }, el('button', {
+        type: 'button', class: 'cell cell-btn',
+        onclick: () => { location.href = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://m.youtube.com/'); },
+      }, 'このアプリの中で YouTube にログインする')),
+      DEMO ? null : el('p', { class: 'footnote', text: 'Premium のアカウントでログインすると、振り動画の広告が消えるかもしれません（ホーム画面のアプリは Safari とログインが別のため）。ログインできたら、アプリを上にスワイプして閉じ、開き直してください' }),
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),

@@ -16,18 +16,18 @@ export const OLD_STAGES = { practicing: 'next', filmed: 'next' };
 export const MY_VIDEO_THUMB_MAX = 40 * 1024;
 export const STAGE_IDS = STAGES.map((s) => s.id);
 export const RATES = [0.5, 0.75, 1, 1.25];
-// 12/8 から速さはつまみで 0.25〜2 を 0.05 刻み。ボタンはよく使う 3 つ
-export const RATE_MIN = 0.25;
-export const RATE_MAX = 2;
-export const RATE_STEP = 0.05;
-export const QUICK_RATES = [0.5, 0.75, 1];
+// 速さは YouTube の埋め込みが受け付ける値から 6 つ（本人 12/8「0.85 ができないならつまみはいらない」）
+export const RATE_CHOICES = [0.25, 0.5, 0.75, 1, 1.25, 1.5];
+const RATE_MIN = 0.25;
+const RATE_MAX = 2;
 // やるパートの選択肢（本人 2026-12-08）。保存は「1A・コーラス1」の文字
 export const PART_OPTIONS = ['イントロ', '1A', '1B', 'コーラス1', '2A', '2B', 'コーラス2', 'Cメロ', 'ダンスブレイク', 'ラストコーラス', 'アウトロ'];
 
 export function normalizeRate(v) {
   const r = Number(v);
   if (!Number.isFinite(r) || r < RATE_MIN - 1e-9 || r > RATE_MAX + 1e-9) return 1;
-  return Math.round(r / RATE_STEP) * RATE_STEP >= RATE_MIN ? Number((Math.round(r / RATE_STEP) * RATE_STEP).toFixed(2)) : RATE_MIN;
+  // いちばん近い選択肢にそろえる（前に 0.85 などを保存していても、使える速さに戻す）
+  return RATE_CHOICES.reduce((a, b) => (Math.abs(b - r) < Math.abs(a - r) ? b : a));
 }
 
 export function splitParts(v) {

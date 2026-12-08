@@ -147,7 +147,8 @@ input.field-input:only-child { text-align: left; }
 .video.is-empty { background: var(--fill); color: var(--label2); }
 .video-frame { position: absolute; inset: 0; transition: transform .2s; }
 .video-frame.mirrored { transform: scaleX(-1); }
-.video-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+/* プレーヤーを上下に 60px ずつ大きく作り、YouTube の題・ロゴ・一時停止のときの帯を枠の外に押し出す（動画は幅で合わせるので切れない） */
+.video-frame iframe { width: 100%; height: calc(100% + 120px); margin-top: -60px; border: 0; display: block; }
 .fake-player { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; white-space: pre-line; font-size: 14px; line-height: 1.6; color: #ddd; background: repeating-linear-gradient(135deg, #1c1c1e 0 14px, #232326 14px 28px); }
 .video-empty, .video-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; text-align: center; font-size: 15px; }
 .video-error { background: rgba(0,0,0,.85); color: #fff; z-index: 2; }
@@ -231,10 +232,6 @@ html, body, button, input, select, textarea, a { touch-action: manipulation; }
 .full-btn { width: 56px; height: 56px; border-radius: 28px; background: rgba(255,255,255,.16); color: #fff; font-size: 17px; font-weight: 600; }
 .full-play { font-size: 20px; }
 html.video-full, html.video-full body { overflow: hidden; }
-.rate-row { display: flex; align-items: center; gap: 12px; margin: 8px 16px 0; }
-.rate-title { font-size: 15px; color: var(--label2); }
-.rate-range { flex: 1; min-width: 0; accent-color: var(--blue); }
-.rate-label { min-width: 64px; text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; }
 .seg.rates { margin-top: 8px; }
 .mark-row { gap: 10px; }
 .mark-jump { flex: 1; min-width: 0; min-height: 44px; display: flex; justify-content: space-between; align-items: center; color: var(--blue); font-size: 17px; text-align: left; }
