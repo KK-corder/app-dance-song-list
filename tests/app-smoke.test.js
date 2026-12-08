@@ -271,6 +271,7 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   assert.equal(sheet.querySelector('.loop-label').textContent, 'くり返し 0:10–0:20');
   assert.equal(sheet.querySelectorAll('.seg-item').find((b) => b.dataset.rate === '0.75').classList.contains('on'), true);
   assert.ok(sheet.querySelectorAll('.mark-time').some((n) => n.textContent === '0:42'), 'パートの印が開き直しても残る');
+  assert.ok(JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((x) => x.title === 'Paper Planes Again').practicedAt, '再生したら最後に練習した日が入る');
   await closeAllSheets();
 });
 

@@ -44,6 +44,7 @@ export function demoSongs(now = new Date().toISOString()) {
       postUrl: stage === 'posted' ? `https://example.com/demo-post-${i + 1}` : '',
       myVideo: null,
       marks: {},
+      practicedAt: '',
       order: order[stage]++,
       createdAt: now,
       updatedAt: now,

@@ -6,6 +6,7 @@ import {
   buildExport, exportFileName, parseImport, applyImport, parseTags, normalizePostUrl, formatTime,
   stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
   joinParts, splitParts, knownArtists,
+  practicedLabel,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -190,7 +191,7 @@ test('書き出した JSON に API キーが入っていない', () => {
   assert.equal(data.version, 1);
   assert.equal(data.exportedAt, NOW);
   assert.equal(data.songs.length, 12);
-  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'marks', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
+  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'marks', 'practicedAt', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
 });
 
 test('書き出し→読み込みで同じ曲に戻る', () => {
@@ -306,4 +307,16 @@ test('パートの印は名前と秒だけ残し、書き出し→読み込み�
   assert.deepEqual(normalizeSong({ title: 't', marks: [1, 2] }).marks, {});
   const back = parseImport(JSON.stringify(buildExport([s], NOW)), { now: NOW });
   assert.deepEqual(back.songs[0].marks, { '1A': 32.3 });
+});
+
+test('最後に練習した日: 前の形は空、今日・昨日・n 日前の言い方、書き出し→読み込みで戻る', () => {
+  assert.equal(normalizeSong({ title: 't' }).practicedAt, '');
+  const now = new Date('2026-12-08T21:00:00+09:00');
+  assert.equal(practicedLabel('', now), '');
+  assert.equal(practicedLabel('2026-12-08T08:00:00+09:00', now), '今日練習');
+  assert.equal(practicedLabel('2026-12-07T23:30:00+09:00', now), '昨日練習');
+  assert.equal(practicedLabel('2026-12-05T10:00:00+09:00', now), '3 日前に練習');
+  const s = normalizeSong({ title: 't', practicedAt: '2026-12-05T10:00:00.000Z' });
+  const back = parseImport(JSON.stringify(buildExport([s], NOW)), { now: NOW });
+  assert.equal(back.songs[0].practicedAt, '2026-12-05T10:00:00.000Z');
 });

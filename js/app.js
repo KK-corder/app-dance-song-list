@@ -2,7 +2,7 @@
 import {
   STAGES, RATE_CHOICES, PART_OPTIONS, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
-  setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists,
+  setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
@@ -188,9 +188,7 @@ function confirmDelete(song, after) {
 // ---------- 一覧 ----------
 
 function rowNote(song) {
-  const sub = subtitle(song);
-  if (!song.myVideo) return sub;
-  return sub ? `${sub} · 撮った動画あり` : '撮った動画あり';
+  return [subtitle(song), practicedLabel(song.practicedAt), song.myVideo ? '撮った動画あり' : ''].filter(Boolean).join(' · ');
 }
 
 function subtitle(song) {
@@ -611,7 +609,24 @@ function openSong(id) {
     el('p', { class: 'footnote', text: '動画をそのパートの頭まで進めて「今の位置」を押すと、名前を押すだけで飛べます。🔁 で次の印までをくり返します' }));
   }
 
+  // 練習中は画面を消さない（再生している間だけ。止めたら離す）
+  let wakeLock = null, wakeAsking = false, practicedMarked = false;
+  function keepAwake(on) {
+    const api = navigator.wakeLock;
+    if (on && !wakeLock && !wakeAsking && api && typeof api.request === 'function') {
+      wakeAsking = true;
+      api.request('screen').then((lock) => {
+        wakeLock = lock;
+        lock.addEventListener?.('release', () => { if (wakeLock === lock) wakeLock = null; });
+      }).catch(() => {}).finally(() => { wakeAsking = false; });
+    } else if (!on && wakeLock) {
+      const lock = wakeLock; wakeLock = null;
+      lock.release?.().catch?.(() => {});
+    }
+  }
+
   function teardown() {
+    keepAwake(false);
     setFull(false);
     clearInterval(timer);
     timer = null;
@@ -746,6 +761,8 @@ function openSong(id) {
     ui.dur.textContent = formatTime(d);
     ui.played.style.width = d > 0 ? `${Math.min(100, (t / d) * 100)}%` : '0%';
     const playing = player.isPlaying();
+    keepAwake(playing);
+    if (playing && !practicedMarked) { practicedMarked = true; save({ practicedAt: new Date().toISOString() }); }
     ui.playBtn.textContent = playing ? '❚❚' : '▶︎';
     ui.playBtn.setAttribute('aria-label', playing ? '一時停止' : '再生');
     if (fullPlay) { fullPlay.textContent = playing ? '❚❚' : '▶︎'; fullPlay.setAttribute('aria-label', playing ? '一時停止' : '再生'); }

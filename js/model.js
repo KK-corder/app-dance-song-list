@@ -189,6 +189,8 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
     order: (Number.isFinite(order) ? Math.min(order, 999999) : 999999) + oldOffset,
     createdAt,
     updatedAt: isoOr(raw.updatedAt, createdAt),
+    // 最後に練習した日（曲の画面で再生が始まったとき）。前の形にはないので空
+    practicedAt: isoOr(raw.practicedAt, ''),
   };
 }
 
@@ -306,7 +308,7 @@ export function removeSong(songs, id) {
 
 export function buildExport(songs, now = new Date().toISOString()) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
-  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt'];
+  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt', 'practicedAt'];
   return {
     version: DATA_VERSION,
     exportedAt: now,
@@ -345,4 +347,14 @@ export function applyImport(existing, imported, mode, { makeId = newId } = {}) {
 export function formatTime(sec) {
   const t = Math.max(0, Math.floor(Number(sec) || 0));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+
+// 「今日」「昨日」「3 日前」。日本の暦の日で数える
+export function practicedLabel(iso, now = new Date()) {
+  if (!iso) return '';
+  const day = (d) => { const x = new Date(d); return Math.floor((x.getTime() - x.getTimezoneOffset() * 60000) / 86400000); };
+  const n = day(now) - day(iso);
+  if (n <= 0) return '今日練習';
+  if (n === 1) return '昨日練習';
+  return `${n} 日前に練習`;
 }
