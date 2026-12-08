@@ -83,7 +83,7 @@ test('デモ: 3 つの段階を切り替えると各段階の曲が出て、数�
     assert.match($('#section-head').textContent, new RegExp(`· ${segCounts()[i]} 曲`));
   });
   const input = $('#search-input');
-  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['break', 'next', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
+  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['break', 'next', ['Gravity Waltz']], ['hiphop', 'next', ['Lemon Soda Skies']]]) {
     input.value = q;
     input.dispatchEvent(new FakeEvent('input'));
     clickStage(stage);
@@ -609,16 +609,16 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   assert.equal(songs.filter((s) => s.tags.includes('boys!')).length, 3);
   assert.equal(songs.filter((s) => s.tags.includes('boys')).length, 0);
   assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
-  topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('mobHP')).click();
+  topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('mob')).click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '消す').click();
   songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;
-  assert.equal(songs.filter((s) => s.tags.includes('mobHP')).length, 0);
+  assert.equal(songs.filter((s) => s.tags.includes('mob')).length, 0);
   assert.deepEqual(songs.find((s) => s.title === 'Lemon Soda Skies').tags, ['girls', '5th', 'hiphop']);
   // 種類を変えると、色（丸ボタンの種類）が変わる
-  topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('Choreo')).click();
+  topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('house')).click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '種類を変える').click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '思い出').click();
-  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'Choreo').className.includes('k-memory'));
+  assert.ok($$('#tag-filter .chip').find((c) => c.textContent === 'house').className.includes('k-memory'));
   await closeAllSheets();
   // 曲の画面の ＋ で、その種類の新しいタグを作って付ける
   $$('#tag-filter .chip').find((c) => c.textContent === 'すべて').click();
@@ -641,7 +641,7 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
 
 test('読み込み: 同じ曲名の曲に、アーティストとタグだけを足せる（曲は増えない）', async () => {
   const storage = memoryStorage();
-  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [{ id: 'm', title: 'Super shy', stage: 'next', tags: ['Choreo'] }, { id: 'n', title: 'Kept', stage: 'want' }] }));
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [{ id: 'm', title: 'Super shy', stage: 'next', tags: ['mob'] }, { id: 'n', title: 'Kept', stage: 'want' }] }));
   await boot({ search: '', storage });
   const input = $('#import-input');
   input.files = [{ text: async () => JSON.stringify({ songs: [{ title: 'Super shy', artist: 'NewJeans', tags: ['girls'] }, { title: 'Unknown', tags: ['boys'] }] }) }];
@@ -651,6 +651,24 @@ test('読み込み: 同じ曲名の曲に、アーティストとタグだけを
   const songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
   assert.equal(songs.length, 2);
   assert.equal(songs[0].artist, 'NewJeans');
-  assert.deepEqual(songs[0].tags, ['Choreo', 'girls']);
+  assert.deepEqual(songs[0].tags, ['mob', 'girls']);
   assert.match($('#toast').textContent, /1 曲にアーティスト・タグを足しました/);
+});
+
+test('取り込んだ要らないタグ（Choreo・mobHP・スタジオ・エモゼミ）は、開いたときに 1 回だけ外す', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', stage: 'next', tags: ['Choreo', 'girls', 'スタジオ'], note: 'メモ' },
+    { id: 'b', title: 'B', stage: 'want', tags: ['mobHP', 'エモゼミ'] },
+  ] }));
+  await boot({ search: '', storage });
+  let songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
+  assert.deepEqual(songs.map((s) => s.tags), [['girls'], []]);
+  assert.equal(songs[0].note, 'メモ');
+  // あとで自分で付け直したものは、もう外さない
+  songs[1].tags = ['Choreo'];
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs }));
+  await boot({ search: '', storage });
+  songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
+  assert.deepEqual(songs[1].tags, ['Choreo']);
 });

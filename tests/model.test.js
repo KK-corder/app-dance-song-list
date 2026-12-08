@@ -106,11 +106,11 @@ test('段階ごとの数と、検索（曲名・パート・タグ・メモ）',
   const find = (q) => songs.filter((s) => matchesQuery(s, q)).map((s) => s.title);
   assert.deepEqual(find('midnight'), ['Midnight Runner']); // 曲名（大文字小文字を区別しない）
   assert.deepEqual(find('break'), ['Gravity Waltz']); // やるパート
-  assert.ok(find('mobHP').includes('Lemon Soda Skies')); // タグ
+  assert.ok(find('hiphop').includes('Lemon Soda Skies')); // タグ
   assert.deepEqual(find('撮り直す'), ['Static Bloom']); // メモ
-  assert.deepEqual(find('スタジオ chorus').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
-  const filtered = countByStage(songs, 'スタジオ');
-  assert.equal(Object.values(filtered).reduce((a, b) => a + b, 0), find('スタジオ').length);
+  assert.deepEqual(find('house chorus').sort(), ['Gravity Waltz', 'Paper Lantern Parade']); // 2 語は両方
+  const filtered = countByStage(songs, 'house');
+  assert.equal(Object.values(filtered).reduce((a, b) => a + b, 0), find('house').length);
 });
 
 test('次の段階へ・前の段階へ。動かした曲は移った先の最後に入り、再読み込みしても残る', () => {

@@ -5,7 +5,7 @@ import {
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
   tagList, hasAllTags, countFillTargets, applyFill, NO_TAG, renameTag,
-  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList,
+  TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -1254,6 +1254,13 @@ function init() {
     persist();
   }
   if (loaded.corrupt) toast('保存していたデータが読めなかったため、別の場所に残して空から始めます');
+  // 要らないタグ（Choreo・mobHP・スタジオ・エモゼミ）を 1 回だけ外す。あとで同じ名前を自分で付け直しても、もう外さない
+  const DROP_DONE_KEY = DEMO ? 'dance-song-list-demo-dropped-tags-1' : 'dance-song-list-dropped-tags-1';
+  if (loaded.ok && !readJson(DROP_DONE_KEY)) {
+    const d = dropTags(state.songs);
+    if (d.changed) { state.songs = d.songs; persist(); }
+    writeJson(DROP_DONE_KEY, true);
+  }
   state.kinds = normalizeTagKinds(readJson(KINDS_KEY));
   state.tags = loadTagFilter();
   if (DEMO) document.getElementById('demo-badge').hidden = false;

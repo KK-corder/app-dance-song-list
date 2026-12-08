@@ -494,3 +494,16 @@ export function renameTag(songs, from, to, now = new Date().toISOString()) {
   });
   return { songs: out, changed };
 }
+
+// 2026-12-08 本人「Choreo・mobHP・スタジオ・エモゼミ（リマインダーから取り込んだタグ）は要らない」。1 回だけ全部の曲から外す
+export const DROPPED_TAGS = ['Choreo', 'mobHP', 'スタジオ', 'エモゼミ'];
+export function dropTags(songs, drop = DROPPED_TAGS, now = new Date().toISOString()) {
+  let changed = 0;
+  const out = songs.map((s) => {
+    const tags = (s.tags || []).filter((t) => !drop.includes(t));
+    if (tags.length === (s.tags || []).length) return s;
+    changed += 1;
+    return { ...s, tags, updatedAt: now };
+  });
+  return { songs: out, changed };
+}
