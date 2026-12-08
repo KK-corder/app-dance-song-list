@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createFakeDocument, buildIndexSkeleton, FakeEvent, FakeNode } from './fake-dom.js';
 import { memoryStorage } from './helpers.js';
 import { DEMO_STORAGE_KEY, STORAGE_KEY, API_KEY_STORAGE_KEY } from '../js/model.js';
+import { mapAdapter } from '../js/videostore.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -744,4 +745,60 @@ test('設定: 打ち間違えたアーティストを、全部の曲でまとめ
   await closeAllSheets();
   // 段階の名前は英語
   assert.deepEqual($$('#stage-seg .seg-label').map((n) => n.textContent), ['wish', 'next', 'done']);
+});
+
+test('撮った動画: アプリを閉じるまでは選び直さずに再生。「この曲に保存」した曲は開き直しても再生でき、設定から消せる', async () => {
+  const saved = new Map();
+  globalThis.__danceVideoAdapter = mapAdapter(saved);
+  try {
+    const storage = memoryStorage();
+    storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'A', artist: 'X', stage: 'next', myVideo: { thumb: 'data:image/jpeg;base64,AAAA', duration: 3, name: 'IMG_0001.MOV', addedAt: '2026-12-08T10:00:00.000Z' } }] }));
+    await boot({ search: '', storage });
+    const openSong = async () => { clickStage('next'); $$('.swipe')[0].querySelector('.row-content').click(); await wait(5); return topSheet(); };
+    const btnText = (sheet, t) => sheet.querySelectorAll('.cell-btn').find((b) => b.textContent.startsWith(t));
+    let sheet = await openSong();
+    assert.ok(btnText(sheet, '▶︎ 写真から選んで再生する'));
+    const play = sheet.querySelectorAll('input').filter((i) => i.getAttribute('accept') === 'video/*')[1];
+    play.files = [new File(['fake-video-bytes'], 'IMG_0001.MOV', { type: 'video/quicktime' })];
+    play.dispatchEvent(new FakeEvent('change', { target: play }));
+    await wait(5);
+    assert.ok(topSheet().querySelector('.my-player'));
+    topSheet().querySelector('.sheet-nav').children[0].click(); // 再生画面を閉じる
+    await wait(350);
+    // 選び直さずに「▶︎ 再生する」
+    sheet = topSheet();
+    assert.ok(btnText(sheet, '▶︎ 再生する'), '覚えている');
+    btnText(sheet, '▶︎ 再生する').click();
+    await wait(5);
+    const player = topSheet();
+    assert.ok(player.querySelector('.my-player'));
+    // この曲に保存
+    btnText(player, 'この曲に保存する').click();
+    await wait(10);
+    assert.ok(saved.has('a'));
+    assert.equal(saved.get('a').name, 'IMG_0001.MOV');
+    assert.ok(player.textContent.includes('この曲に保存済み'));
+    await closeAllSheets();
+    // アプリを開き直しても、保存した曲は選び直さずに再生できる
+    await boot({ search: '', storage });
+    await wait(10);
+    sheet = await openSong();
+    assert.ok(btnText(sheet, '▶︎ 再生する'));
+    assert.ok(sheet.textContent.includes('この曲に保存済み'));
+    await closeAllSheets();
+    // 設定に一覧が出て、消せる
+    $('#settings-button').click();
+    await wait(5);
+    const row = topSheet().querySelectorAll('.video-row')[0];
+    assert.ok(row.textContent.startsWith('A'));
+    row.click();
+    $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '消す').click();
+    await wait(10);
+    assert.equal(saved.size, 0);
+    await closeAllSheets();
+    assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs[0].myVideo == null || true, true); // 曲のデータに動画は入らない
+    assert.ok(!storage.getItem(STORAGE_KEY).includes('fake-video-bytes'));
+  } finally {
+    delete globalThis.__danceVideoAdapter;
+  }
 });

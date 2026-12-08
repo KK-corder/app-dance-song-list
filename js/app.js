@@ -15,9 +15,12 @@ import { createFakePlayer, createYouTubePlayer } from './player.js';
 import { classifyGesture, settleSwipe, clampSwipe, dropIndex } from './gesture.js';
 import { demoSongs, fakeSearch, demoDuration } from './demo.js';
 import { frameFromVideo } from './myvideo.js';
+import { createVideoStore, idbAdapter, formatSize } from './videostore.js';
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === '1';
+// 撮った動画: アプリを開いている間は覚えておき、「この曲に保存」を押した曲だけ端末の中に保存する（テストでは差し替える）
+const videos = createVideoStore(globalThis.__danceVideoAdapter || idbAdapter(DEMO ? 'dance-song-list-demo-videos' : 'dance-song-list-videos'));
 const TAP_WAIT = 280; // 動画の 1 回タップと 2 回タップを分ける待ち時間（ミリ秒）
 const NO_STORAGE = params.get('nostorage') === '1'; // 「保存できない」ときの画面を確かめる用
 
@@ -209,6 +212,8 @@ function confirmDelete(song, after) {
         label: '削除', style: 'destructive', onClick: () => {
           state.songs = removeSong(state.songs, song.id);
           persist();
+          videos.forget(song.id);
+          if (videos.isSaved(song.id)) videos.remove(song.id).catch(() => {});
           renderList();
           if (after) after();
         },
@@ -1072,11 +1077,29 @@ function openSong(id) {
       playInput.value = '';
       if (!file) return;
       toast('動画を開いています…');
-      openMyVideoPlayer(file, get() ? get().title : '撮った動画');
+      videos.remember(id, file);
+      openMyVideoPlayer(file, id, () => renderDetails());
+      renderDetails();
       // まだ 1 コマを貼っていなければ、ついでに貼る
       if (get() && !get().myVideo) frameFromVideo(file).then((myVideo) => { if (get()) { save({ myVideo }); renderList(); renderDetails(); } }).catch(() => {});
     });
-    const playBtn = el('button', { type: 'button', class: 'cell cell-btn', onclick: () => playInput.click() }, '▶︎ 写真から選んで再生する');
+    // 覚えている（または保存した）動画があれば、選び直さずに再生する
+    const known = videos.has(id);
+    const playKnown = async () => {
+      const blob = await videos.get(id);
+      if (!blob) { toast('動画が見つかりませんでした。写真から選び直してください'); renderDetails(); return; }
+      openMyVideoPlayer(blob, id, () => renderDetails());
+    };
+    const playBtn = known
+      ? el('button', { type: 'button', class: 'cell cell-btn', onclick: playKnown }, '▶︎ 再生する')
+      : el('button', { type: 'button', class: 'cell cell-btn', onclick: () => playInput.click() }, '▶︎ 写真から選んで再生する');
+    const repick = known ? el('button', { type: 'button', class: 'cell cell-btn', onclick: () => playInput.click() }, '別の動画を写真から選ぶ') : null;
+    const savedInfo = videos.savedInfo(id);
+    const savedRow = savedInfo ? el('div', { class: 'cell' }, el('span', { text: `この曲に保存済み（${formatSize(savedInfo.size)}）` }),
+      el('button', { type: 'button', class: 'link-btn destructive-text', onclick: () => { videos.remove(id).then(() => { toast('保存した動画を消しました'); renderDetails(); }).catch(() => toast('消せませんでした')); } }, '保存を消す')) : null;
+    const howNote = savedInfo ? 'この曲の動画は端末の中に保存してあります（書き出しには入りません）'
+      : known ? 'アプリを閉じるまで、選んだ動画を覚えています。毎回使う曲は、再生画面の「この曲に保存」で残せます'
+        : '再生するときは写真から選びます。一度選ぶと、アプリを閉じるまで覚えています';
     const out = [el('div', { class: 'sec', text: '撮った動画' })];
     if (song.myVideo) {
       const v = song.myVideo;
@@ -1086,13 +1109,13 @@ function openSong(id) {
         el('div', { class: 'cell my-video' },
           el('img', { class: 'my-video-thumb', alt: '撮った動画の 1 コマ', src: v.thumb }),
           el('div', { class: 'texts' }, el('div', { class: 't1', text: info || '撮った動画' }), v.name ? el('div', { class: 't2', text: v.name }) : null)),
-        playBtn,
+        playBtn, repick, savedRow,
         pick('1 コマを選び直す'),
         el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => { save({ myVideo: null }); renderList(); renderDetails(); } }, '外す')),
-      el('p', { class: 'footnote', text: `動画そのものは写真アプリに残ります。ここには 1 コマの絵だけを保存します。再生するときは、そのたびに写真から選びます${v.name ? `（ファイル名 ${v.name}）` : ''}` }));
+      el('p', { class: 'footnote', text: `${howNote}${v.name ? `（ファイル名 ${v.name}）` : ''}` }));
     } else {
-      out.push(el('div', { class: 'list' }, pick('写真から選ぶ（1 コマを貼る）'), playBtn),
-        el('p', { class: 'footnote', text: '撮った動画を選ぶと、1 コマを切り出して曲に貼ります。動画そのものは保存しません' }));
+      out.push(el('div', { class: 'list' }, playBtn, repick, savedRow, pick('写真から選ぶ（1 コマだけ貼る）')),
+        el('p', { class: 'footnote', text: howNote }));
     }
     out.push(input, playInput);
     return out;
@@ -1104,7 +1127,9 @@ function openSong(id) {
 
 // 自分の動画をアプリの中で再生する（保存しない。閉じたら手放す）。細かい速さ・左右反転・5 秒戻す・送る
 const MY_RATES = [0.5, 0.75, 0.85, 0.9, 1, 1.25];
-function openMyVideoPlayer(file, title) {
+function openMyVideoPlayer(file, songId, onChanged = () => {}) {
+  const song = state.songs.find((x) => x.id === songId);
+  const title = song ? song.title : '撮った動画';
   const url = URL.createObjectURL(file);
   const video = el('video', { class: 'my-player', src: url, playsinline: true, controls: true, preload: 'metadata' });
   video.setAttribute('webkit-playsinline', '');
@@ -1117,6 +1142,30 @@ function openMyVideoPlayer(file, title) {
     onclick: () => { const on = mirror.getAttribute('aria-checked') !== 'true'; mirror.setAttribute('aria-checked', String(on)); video.classList.toggle('mirrored', on); },
   });
   const skip = (d) => { video.currentTime = Math.max(0, Math.min((video.duration || 0), video.currentTime + d)); };
+  // 「この曲に保存」: 端末の中に残す（容量を写真アプリと二重に使う）
+  function saveCell() {
+    const box = el('div', { class: 'list' });
+    const draw = () => {
+      box.textContent = '';
+      if (!videos.canSave) return;
+      const info = videos.savedInfo(songId);
+      if (info) { box.append(el('div', { class: 'cell' }, el('span', { text: `この曲に保存済み（${formatSize(info.size)}）` }), el('span', { class: 'check', text: '✓' }))); return; }
+      box.append(el('button', {
+        type: 'button', class: 'cell cell-btn',
+        onclick: async () => {
+          toast('保存しています…');
+          try {
+            if (navigator.storage && typeof navigator.storage.persist === 'function') navigator.storage.persist().catch(() => {});
+            await videos.save(songId, file, file.name || '');
+            toast(`この曲に保存しました（${formatSize(file.size)}）`);
+            draw(); onChanged();
+          } catch { toast('保存できませんでした（容量が足りない可能性）'); }
+        },
+      }, `この曲に保存する（${formatSize(file.size)}）`));
+    };
+    draw();
+    return box;
+  }
   const body = el('div', {},
     el('div', { class: 'my-player-box' }, video),
     el('div', { class: 'ctrls' },
@@ -1125,7 +1174,8 @@ function openMyVideoPlayer(file, title) {
     el('div', { class: 'sec', text: '速さ' }),
     el('div', { class: 'seg rates', role: 'group', 'aria-label': '速さ' }, rateBtns),
     el('div', { class: 'list' }, el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirror)),
-    el('p', { class: 'footnote', text: 'この動画はアプリに保存していません。閉じると手放します' }));
+    saveCell(),
+    el('p', { class: 'footnote', text: '保存しなくても、アプリを閉じるまでは選び直さずに再生できます' }));
   const sheet = openSheet({ title, left: { label: '閉じる', onClick: () => sheet.close() }, body, onClose: () => { try { video.pause(); } catch { /* なくてよい */ } URL.revokeObjectURL(url); } });
 }
 
@@ -1330,6 +1380,25 @@ function artistSettings(render) {
   ];
 }
 
+// 設定の「保存した動画」: 曲ごとの大きさと合計。押すと消せる
+function videoSettings(render) {
+  const list = videos.savedList();
+  if (!list.length) return [];
+  const total = list.reduce((a, v) => a + (v.size || 0), 0);
+  const name = (id) => (state.songs.find((s) => s.id === id) || {}).title || '（消した曲）';
+  return [
+    el('div', { class: 'sec', text: `保存した動画（合計 ${formatSize(total)}）` }),
+    el('div', { class: 'list' }, list.map((v) => el('button', {
+      type: 'button', class: 'cell cell-btn tag-row video-row',
+      onclick: () => openAlert({
+        title: `「${name(v.id)}」の動画を消しますか？`, message: '写真アプリの元の動画は消えません',
+        buttons: [{ label: 'キャンセル', style: 'cancel' }, { label: '消す', style: 'destructive', onClick: () => { videos.remove(v.id).then(() => { toast('消しました'); render(); }).catch(() => toast('消せませんでした')); } }],
+      }),
+    }, el('span', { text: name(v.id) }), el('span', { class: 'val', text: formatSize(v.size) })))),
+    el('p', { class: 'footnote', text: '端末の中にだけあり、書き出しには入りません。アプリを消すと一緒に消えます' }),
+  ];
+}
+
 function openSettings() {
   const body = el('div', {});
   const render = () => {
@@ -1372,6 +1441,7 @@ function openSettings() {
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
       ...tagSettings(render),
       ...artistSettings(render),
+      ...videoSettings(render),
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
@@ -1406,6 +1476,7 @@ function init() {
     if (d.changed) { state.songs = d.songs; persist(); }
     writeJson(DROP_DONE_KEY, true);
   }
+  videos.ready.then(() => { openSongViews.forEach((refresh) => refresh()); });
   state.kinds = normalizeTagKinds(readJson(KINDS_KEY));
   state.tags = loadTagFilter();
   if (DEMO) document.getElementById('demo-badge').hidden = false;
