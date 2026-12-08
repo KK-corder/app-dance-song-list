@@ -56,17 +56,38 @@ test('速さ 4 つが伝わり、時刻の進みも変わる', () => {
   assert.deepEqual(changes.filter((c) => 'rate' in c).map((c) => c.rate), [0.5, 0.75, 1, 1.25, 0.5]);
 });
 
-test('その動画で使えない速さは押せない', () => {
+test('速さはつまみの 0.05 刻みでプレーヤーに渡り保存される。実際の速さはプレーヤーが返す値（細かい速さを受けない動画）', () => {
   const clock = manualClock();
   const player = createFakePlayer({ clock });
-  player.getAvailableRates = () => [1, 1.25];
-  const song = normalizeSong({ title: 't', rate: 0.5 });
-  const p = createPractice({ player, song });
+  // YouTube のように、受け付ける速さの中でいちばん近いものにする
+  const allowed = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  let real = 1;
+  player.setRate = (r) => { real = allowed.reduce((a, b) => (Math.abs(b - r) < Math.abs(a - r) ? b : a)); };
+  player.getRate = () => real;
+  const changes = [];
+  const song = normalizeSong({ title: 't', rate: 0.8 });
+  const p = createPractice({ player, song, onChange: (c) => changes.push(c) });
   p.apply();
-  assert.deepEqual(p.availableRates(), [1, 1.25]);
-  assert.equal(player.getRate(), 1); // 保存した 0.5 は使えないので変えない
-  assert.equal(p.setRate(0.75), false);
-  assert.equal(player.getRate(), 1);
+  assert.equal(p.rate, 0.8);
+  assert.equal(p.actualRate(), 0.75); // 画面には「実際は 0.75」と出せる
+  assert.equal(p.setRate(0.8333), true);
+  assert.equal(p.rate, 0.85);
+  assert.deepEqual(changes.at(-1), { rate: 0.85 });
+  assert.equal(p.setRate(3), true);
+  assert.equal(p.rate, 1); // 範囲外は 1
+  assert.equal(p.setRate('x'), false);
+});
+
+test('パートの印: 今の位置を付けて保存し、押すとそこへ飛ぶ。ない印には飛ばない', () => {
+  const { player, practice, changes } = setup();
+  player.seekTo(32.27);
+  assert.equal(practice.setMark('1A'), 32.3);
+  assert.deepEqual(changes.at(-1), { marks: { '1A': 32.3 } });
+  player.seekTo(90);
+  assert.equal(practice.jumpTo('1A'), true);
+  assert.equal(Math.round(player.getCurrentTime() * 10) / 10, 32.3);
+  assert.equal(practice.jumpTo('コーラス1'), false);
+  assert.equal(practice.setMark(''), null);
 });
 
 test('左右反転が伝わる', () => {

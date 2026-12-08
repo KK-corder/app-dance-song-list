@@ -231,10 +231,22 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   assert.equal(Math.round(player.getCurrentTime()), 5);
   btn((b) => b.getAttribute('aria-label') === '再生').click();
   assert.equal(player.isPlaying(), true);
-  for (const r of ['0.5', '0.75', '1', '1.25', '0.75']) {
+  // つまみで 0.85
+  const range = sheet.querySelector('.rate-range');
+  range.value = '0.85';
+  range.dispatchEvent(new FakeEvent('input'));
+  assert.equal(player.getRate(), 0.85);
+  for (const r of ['0.5', '0.75', '1', '0.75']) {
     btn((b) => b.dataset.rate === r).click();
     assert.equal(player.getRate(), Number(r));
   }
+  // パートの印（この曲のやるパートは コーラス2）
+  player.seekTo(42);
+  btn((b) => b.classList.contains('mark-set')).click();
+  player.seekTo(3);
+  btn((b) => b.classList.contains('mark-jump') && b.textContent.includes('コーラス2')).click();
+  assert.equal(Math.round(player.getCurrentTime()), 42);
+  player.seekTo(5);
   btn((b) => b.getAttribute('aria-label') === '左右反転（鏡）').click();
   assert.equal(player.getMirror(), true);
   player.seekTo(10);
@@ -262,6 +274,7 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   await wait(300);
   assert.equal(sheet.querySelector('.loop-label').textContent, 'くり返し 0:10–0:20');
   assert.equal(sheet.querySelectorAll('.seg-item').find((b) => b.dataset.rate === '0.75').classList.contains('on'), true);
+  assert.ok(sheet.querySelectorAll('.mark-time').some((n) => n.textContent === '0:42'), 'パートの印が開き直しても残る');
   await closeAllSheets();
 });
 
@@ -476,5 +489,33 @@ test('修正4: 置き換えの保存が容量不足なら成功と言わず、�
   btn.click();
   await wait(20);
   assert.equal($('#banner').hidden, true);
+  await closeAllSheets();
+});
+
+test('デモ: 曲を足す画面で、前に入れたアーティストを押して入れ、やるパートを押して選べる', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  $('#add-button').click();
+  const sheet = topSheet();
+  const fields = sheet.querySelectorAll('.field-input');
+  fields[0].value = '選ぶだけの曲';
+  fields[0].dispatchEvent(new FakeEvent('input'));
+  const artistChips = sheet.querySelectorAll('.artist-chips .chip');
+  assert.ok(artistChips.length >= 1 && artistChips.length <= 8);
+  const name = artistChips[0].textContent;
+  artistChips[0].click();
+  assert.equal(fields[1].value, name);
+  const partChips = () => sheet.querySelectorAll('.parts-picker .chip');
+  assert.deepEqual(partChips().map((c) => c.textContent), ['イントロ', '1A', '1B', 'コーラス1', '2A', '2B', 'コーラス2', 'Cメロ', 'ダンスブレイク', 'ラストコーラス', 'アウトロ']);
+  partChips().find((c) => c.textContent === 'コーラス1').click();
+  partChips().find((c) => c.textContent === '1A').click();
+  partChips().find((c) => c.textContent === '2B').click();
+  partChips().find((c) => c.textContent === '2B').click(); // もう一度押すと外れる
+  assert.equal(partChips().find((c) => c.textContent === '1A').getAttribute('aria-pressed'), 'true');
+  sheet.querySelector('.sheet-nav').children[2].click();
+  await wait(700);
+  const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === '選ぶだけの曲');
+  assert.equal(saved.artist, name);
+  assert.equal(saved.parts, '1A・コーラス1'); // 選択肢の順に並ぶ
   await closeAllSheets();
 });

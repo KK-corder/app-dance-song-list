@@ -5,6 +5,7 @@ import {
   matchesQuery, countByStage, createSong, setStage, moveStage, reorderInStage, updateSong, removeSong,
   buildExport, exportFileName, parseImport, applyImport, parseTags, normalizePostUrl, formatTime,
   stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
+  joinParts, splitParts, knownArtists,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -70,8 +71,8 @@ test('JSON でないもの・songs のないものは読み込まない', () => 
   assert.equal(parseImport('{"foo":1}').ok, false);
 });
 
-test('値の補い: 速さは 4 つのどれか・区間は終わり > 始め・投稿 URL は https:// だけ', () => {
-  const s = normalizeSong({ title: 't', stage: 'filmed', rate: 2, loop: { start: 10, end: 5, on: true }, postUrl: 'javascript:alert(1)' }, { now: NOW, makeId });
+test('値の補い: 速さは 0.25〜2 の範囲・区間は終わり > 始め・投稿 URL は https:// だけ', () => {
+  const s = normalizeSong({ title: 't', stage: 'filmed', rate: 2.5, loop: { start: 10, end: 5, on: true }, postUrl: 'javascript:alert(1)' }, { now: NOW, makeId });
   assert.equal(s.rate, 1);
   assert.equal(s.loop, null);
   assert.equal(s.postUrl, '');
@@ -104,7 +105,7 @@ test('段階ごとの数と、検索（曲名・パート・タグ・メモ）',
   assert.deepEqual(find('ブレイク'), ['Gravity Waltz']); // やるパート
   assert.ok(find('mobHP').includes('Lemon Soda Skies')); // タグ
   assert.deepEqual(find('撮り直す'), ['Static Bloom']); // メモ
-  assert.deepEqual(find('スタジオ サビ').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
+  assert.deepEqual(find('スタジオ コーラス').sort(), ['Gravity Waltz', 'Midnight Runner', 'Paper Lantern Parade']); // 2 語は両方
   const filtered = countByStage(songs, 'スタジオ');
   assert.equal(Object.values(filtered).reduce((a, b) => a + b, 0), find('スタジオ').length);
 });
@@ -189,7 +190,7 @@ test('書き出した JSON に API キーが入っていない', () => {
   assert.equal(data.version, 1);
   assert.equal(data.exportedAt, NOW);
   assert.equal(data.songs.length, 12);
-  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
+  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'marks', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
 });
 
 test('書き出し→読み込みで同じ曲に戻る', () => {
@@ -284,4 +285,25 @@ test('撮った動画の 1 コマは JPEG の data URL で上限以下のもの�
   ]) assert.equal(normalizeSong({ title: 't', stage: 'next', myVideo: bad }).myVideo, null, JSON.stringify(bad).slice(0, 40));
   const back = parseImport(JSON.stringify(buildExport([ok], NOW)), { now: NOW });
   assert.deepEqual(back.songs[0].myVideo, ok.myVideo);
+});
+
+test('やるパートは選択肢の順に並び、選択肢にない前の文字は後ろに残る。アーティストの候補は多い順', () => {
+  assert.equal(joinParts(['コーラス1', '1A']), '1A・コーラス1');
+  assert.equal(joinParts('サビだけ・1A'), '1A・サビだけ');
+  assert.deepEqual(splitParts('1A・ コーラス1、1A'), ['1A', 'コーラス1']);
+  assert.equal(normalizeSong({ title: 't', parts: 'コーラス1・1A' }).parts, '1A・コーラス1');
+  const songs = [
+    { artist: 'B', updatedAt: '2026-12-01' }, { artist: 'A', updatedAt: '2026-12-02' },
+    { artist: 'B', updatedAt: '2026-12-03' }, { artist: '', updatedAt: '2026-12-04' }, { artist: 'C', updatedAt: '2026-12-05' },
+  ];
+  assert.deepEqual(knownArtists(songs), ['B', 'C', 'A']);
+  assert.deepEqual(knownArtists(songs, 1), ['B']);
+});
+
+test('パートの印は名前と秒だけ残し、書き出し→読み込みで戻る', () => {
+  const s = normalizeSong({ title: 't', marks: { '1A': 32.27, '': 3, 'コーラス1': -1, x: 'a', ['長'.repeat(21)]: 4 } });
+  assert.deepEqual(s.marks, { '1A': 32.3 });
+  assert.deepEqual(normalizeSong({ title: 't', marks: [1, 2] }).marks, {});
+  const back = parseImport(JSON.stringify(buildExport([s], NOW)), { now: NOW });
+  assert.deepEqual(back.songs[0].marks, { '1A': 32.3 });
 });

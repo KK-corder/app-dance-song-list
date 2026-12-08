@@ -110,7 +110,8 @@ export function createYouTubePlayer({ container, videoId, onReady = () => {}, on
       videoId,
       width: '100%',
       height: '100%',
-      playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+      // controls=0: YouTube の操作パネルを出さない（操作はアプリの側でする）
+      playerVars: { playsinline: 1, rel: 0, modestbranding: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3 },
       events: {
         onReady: () => { ready = true; onReady(); },
         onError: (e) => onError(e && e.data),

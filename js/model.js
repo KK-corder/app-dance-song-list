@@ -16,6 +16,63 @@ export const OLD_STAGES = { practicing: 'next', filmed: 'next' };
 export const MY_VIDEO_THUMB_MAX = 40 * 1024;
 export const STAGE_IDS = STAGES.map((s) => s.id);
 export const RATES = [0.5, 0.75, 1, 1.25];
+// 12/8 から速さはつまみで 0.25〜2 を 0.05 刻み。ボタンはよく使う 3 つ
+export const RATE_MIN = 0.25;
+export const RATE_MAX = 2;
+export const RATE_STEP = 0.05;
+export const QUICK_RATES = [0.5, 0.75, 1];
+// やるパートの選択肢（本人 2026-12-08）。保存は「1A・コーラス1」の文字
+export const PART_OPTIONS = ['イントロ', '1A', '1B', 'コーラス1', '2A', '2B', 'コーラス2', 'Cメロ', 'ダンスブレイク', 'ラストコーラス', 'アウトロ'];
+
+export function normalizeRate(v) {
+  const r = Number(v);
+  if (!Number.isFinite(r) || r < RATE_MIN - 1e-9 || r > RATE_MAX + 1e-9) return 1;
+  return Math.round(r / RATE_STEP) * RATE_STEP >= RATE_MIN ? Number((Math.round(r / RATE_STEP) * RATE_STEP).toFixed(2)) : RATE_MIN;
+}
+
+export function splitParts(v) {
+  const out = [];
+  for (const t of String(v || '').split(/[・,、，\s]+/)) {
+    const s = t.trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+// 選択肢の順に並べ、選択肢にない前の文字は後ろに残す
+export function joinParts(list) {
+  const set = splitParts(Array.isArray(list) ? list.join('・') : list);
+  const known = PART_OPTIONS.filter((p) => set.includes(p));
+  const extra = set.filter((p) => !PART_OPTIONS.includes(p));
+  return [...known, ...extra].join('・');
+}
+
+// 前に入れたアーティスト（多い順、同じ数なら新しく更新した順）
+export function knownArtists(songs, limit = 8) {
+  const m = new Map();
+  for (const s of songs || []) {
+    const a = typeof s.artist === 'string' ? s.artist.trim() : '';
+    if (!a) continue;
+    const cur = m.get(a) || { name: a, n: 0, at: '' };
+    cur.n += 1;
+    if ((s.updatedAt || '') > cur.at) cur.at = s.updatedAt || '';
+    m.set(a, cur);
+  }
+  return [...m.values()].sort((x, y) => y.n - x.n || (x.at < y.at ? 1 : x.at > y.at ? -1 : 0)).slice(0, limit).map((x) => x.name);
+}
+
+// パートの印: { パートの名前: 秒 }
+export function normalizeMarks(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out = {};
+  for (const [k, t] of Object.entries(v).slice(0, 30)) {
+    const key = String(k).trim();
+    const sec = Number(t);
+    if (!key || key.length > 20 || !Number.isFinite(sec) || sec < 0) continue;
+    out[key] = Math.round(sec * 10) / 10;
+  }
+  return out;
+}
 export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 export function stageLabel(id) {
@@ -107,7 +164,6 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
   const oldOffset = { practicing: 1e6, filmed: 2e6 }[stage] ?? 0;
   if (Object.hasOwn(OLD_STAGES, stage)) stage = OLD_STAGES[stage];
   if (!STAGE_IDS.includes(stage)) return null;
-  const rate = Number(raw.rate);
   const order = Number(raw.order);
   const video = normalizeVideo(raw.video);
   const candidates = Array.isArray(raw.candidates)
@@ -120,11 +176,12 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
     artist: str(raw.artist),
     stage,
     tags: parseTags(raw.tags),
-    parts: str(raw.parts),
+    parts: joinParts(str(raw.parts)),
     note: text(raw.note),
     video,
     candidates,
-    rate: RATES.includes(rate) ? rate : 1,
+    rate: normalizeRate(raw.rate),
+    marks: normalizeMarks(raw.marks),
     mirror: raw.mirror === true,
     loop: normalizeLoop(raw.loop),
     postUrl: normalizePostUrl(raw.postUrl),
@@ -249,7 +306,7 @@ export function removeSong(songs, id) {
 
 export function buildExport(songs, now = new Date().toISOString()) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
-  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt'];
+  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt'];
   return {
     version: DATA_VERSION,
     exportedAt: now,

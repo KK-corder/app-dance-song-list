@@ -1,5 +1,5 @@
 // 練習用の再生の操作（5 秒戻す・送る・速さ・反転・区間のくり返し）。プレーヤーは本物でも作り物でもよい
-import { RATES } from './model.js';
+import { RATES, normalizeRate, normalizeMarks } from './model.js';
 
 export const SKIP_SECONDS = 5;
 
@@ -18,7 +18,8 @@ export function setLoopPoint({ loop, draft, which, time, duration }) {
 }
 
 export function createPractice({ player, song, onChange = () => {} }) {
-  let rate = RATES.includes(song.rate) ? song.rate : 1;
+  let rate = normalizeRate(song.rate);
+  let marks = normalizeMarks(song.marks);
   let mirror = song.mirror === true;
   let loop = song.loop ? { ...song.loop } : null;
   let draft = { start: loop ? loop.start : null, end: loop ? loop.end : null };
@@ -31,7 +32,7 @@ export function createPractice({ player, song, onChange = () => {} }) {
   // プレーヤーの準備ができたら呼ぶ（保存した速さ・反転を戻す）
   function apply() {
     player.setMirror(mirror);
-    if (availableRates().includes(rate)) player.setRate(rate);
+    player.setRate(rate);
   }
 
   function now() { return player.getCurrentTime(); }
@@ -43,6 +44,22 @@ export function createPractice({ player, song, onChange = () => {} }) {
     get mirror() { return mirror; },
     get loop() { return loop ? { ...loop } : null; },
     get draft() { return { ...draft }; },
+    get marks() { return { ...marks }; },
+    // プレーヤーが実際に使っている速さ（YouTube は細かい速さを近い値にすることがある）
+    actualRate() { const r = Number(player.getRate && player.getRate()); return Number.isFinite(r) && r > 0 ? r : rate; },
+    // パートの印: 今の位置を付ける・そこへ飛ぶ
+    setMark(part) {
+      const key = String(part || '').trim();
+      if (!key) return null;
+      marks = normalizeMarks({ ...marks, [key]: now() });
+      onChange({ marks: { ...marks } });
+      return marks[key];
+    },
+    jumpTo(part) {
+      if (!Object.hasOwn(marks, part)) return false;
+      player.seekTo(marks[part]);
+      return true;
+    },
     back() { player.seekTo(Math.max(0, now() - SKIP_SECONDS)); },
     forward() {
       const d = player.getDuration();
@@ -53,8 +70,9 @@ export function createPractice({ player, song, onChange = () => {} }) {
       if (player.isPlaying()) player.pause(); else player.play();
     },
     setRate(r) {
-      if (!availableRates().includes(r)) return false;
-      rate = r;
+      const n = Number(r);
+      if (!Number.isFinite(n)) return false;
+      rate = normalizeRate(n);
       player.setRate(r);
       onChange({ rate });
       return true;

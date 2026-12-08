@@ -211,3 +211,33 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 /* 撮った動画の 1 コマ（12/8） */
 .my-video { gap: 12px; }
 .my-video-thumb { width: 72px; height: 96px; object-fit: cover; border-radius: 8px; flex: none; background: var(--thumb); }
+
+/* 12/8: ページを拡大しない・選ぶだけの入力・動画の上の操作・全画面・速さのつまみ・パートの印 */
+html, body, button, input, select, textarea, a { touch-action: manipulation; }
+.chips-cell { display: block; padding-top: 10px; padding-bottom: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { min-height: 36px; padding: 6px 14px; border-radius: 18px; background: var(--fill); color: var(--label); font-size: 15px; }
+.chip.on { background: var(--blue); color: #fff; font-weight: 600; }
+.artist-chips .chip { color: var(--blue); }
+.video-frame { transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(var(--z, 1)) scaleX(var(--mx, 1)); transform-origin: center; }
+.video-frame.mirrored { transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(var(--z, 1)) scaleX(-1); }
+.video-frame.zoomed { transition: none; }
+.video-touch { position: absolute; inset: 0; z-index: 1; touch-action: none; -webkit-user-select: none; user-select: none; }
+.full-bar { display: none; }
+.full-open { display: block; margin: 4px auto 12px; }
+.video.full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; aspect-ratio: auto; background: #000; }
+.video.full .full-bar { display: flex; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; justify-content: center; gap: 18px;
+  padding: 10px 16px calc(10px + var(--safe-b)); background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+.full-btn { width: 56px; height: 56px; border-radius: 28px; background: rgba(255,255,255,.16); color: #fff; font-size: 17px; font-weight: 600; }
+.full-play { font-size: 20px; }
+html.video-full, html.video-full body { overflow: hidden; }
+.rate-row { display: flex; align-items: center; gap: 12px; margin: 8px 16px 0; }
+.rate-title { font-size: 15px; color: var(--label2); }
+.rate-range { flex: 1; min-width: 0; accent-color: var(--blue); }
+.rate-label { min-width: 64px; text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; }
+.seg.rates { margin-top: 8px; }
+.mark-row { gap: 10px; }
+.mark-jump { flex: 1; min-width: 0; min-height: 44px; display: flex; justify-content: space-between; align-items: center; color: var(--blue); font-size: 17px; text-align: left; }
+.mark-jump.unset { color: var(--label); }
+.mark-time { color: var(--label2); font-size: 15px; font-variant-numeric: tabular-nums; }
+.mark-set { flex: none; min-height: 36px; padding: 6px 12px; border-radius: 18px; background: var(--fill); color: var(--blue); font-size: 14px; }
