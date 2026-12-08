@@ -17,7 +17,7 @@
 
 ## 🟡 そのあと
 
-- [ ] （Claude）点検が通ったら、リマインダーの Choreo 95 件を `~/WorkSpace/_system/scripts/bin/reminders_ek list Choreo`（サンドボックスの外）で読み、`import/choreo.import.json`（git に入れない）に変える。【次やる】→ 次やる・【やりたい】→ やりたい、【スタジオ】【エモゼミ】【mobHP】【Choreo】はタグにし、その曲の段階を本人に聞いてから作る
+- [x] ~~（Claude）点検が通ったら、リマインダーの Choreo 95 件を `~/WorkSpace/_system/scripts/bin/reminders_ek list Choreo`（サンドボックスの外）で読み、`import/choreo.import.json`（git に入れない）に変える。【次やる】→ 次やる・【やりたい】→ やりたい、【スタジオ】【エモゼミ】【mobHP】【Choreo】はタグにし、その曲の段階を本人に聞いてから作る~~ → 2026-12-08 段階は 3 つに変えたので【次やる】【スタジオ】→ 次のスタジオ（25 曲）、ほか → 候補（70 曲）。【Choreo】【mobHP】【スタジオ】【エモゼミ】はタグ。`import/choreo.import.json`（git の外）。アプリの読み込みで 95 件とも読めることを確かめた
 - [x] ~~（Claude）本人に確かめてから `app-dance-song-list` を非公開で作り、公開にして Pages で配信する（`mobile-pwa` §6）~~ → 2026-12-08 本人の OK で公開: https://kk-corder.github.io/app-dance-song-list/ （12/14 の組織への引っ越しのときに一緒に移す）
 - [ ] （本人）iPhone で読み込み、件数が 95 と合ったら、リマインダーの Choreo を消してよいか Claude に言う（消すのは本人の確認のあと）
 
