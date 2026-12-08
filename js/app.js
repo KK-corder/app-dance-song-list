@@ -4,7 +4,7 @@ import {
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
-  tagList, hasAllTags, countFillTargets, applyFill, LEAD_TAGS,
+  tagList, hasAllTags, countFillTargets, applyFill, LEAD_TAGS, GENRE_TAGS, NO_TAG, renameTag,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -352,20 +352,37 @@ function rowEl(song, rows) {
   return wrap;
 }
 
-// 一覧の上のタグの丸ボタン。押したタグを全部持つ曲だけを出す
+// 押しているタグは、閉じて開き直しても残す（曲のデータとは別の保存キー）
+const FILTER_KEY = DEMO ? 'dance-song-list-demo-filter' : 'dance-song-list-filter';
+function loadTagFilter() {
+  try {
+    const v = JSON.parse(storage && storage.getItem(FILTER_KEY));
+    return Array.isArray(v) ? v.filter((t) => typeof t === 'string') : [];
+  } catch { return []; }
+}
+function setTagFilter(list) {
+  state.tags = list;
+  try { if (storage) storage.setItem(FILTER_KEY, JSON.stringify(list)); } catch { /* 残せなくても絞り込みは効く */ }
+  renderList();
+}
+
+// 一覧の上のタグの丸ボタン。押したタグを全部持つ曲だけを出す。「タグなし」はタグが 1 つもない曲だけ
 function renderTagFilter() {
   const box = document.getElementById('tag-filter');
   if (!box) return;
   const all = tagList(state.songs);
-  state.tags = state.tags.filter((t) => all.includes(t));
+  state.tags = state.tags.filter((t) => all.includes(t) || t === NO_TAG);
   box.textContent = '';
   box.hidden = all.length === 0;
   if (!all.length) return;
   const chip = (label, on, onclick) => el('button', { type: 'button', class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick }, label);
-  box.append(chip('すべて', state.tags.length === 0, () => { state.tags = []; renderList(); }));
+  box.append(chip('すべて', state.tags.length === 0, () => setTagFilter([])));
+  const none = state.tags.includes(NO_TAG);
+  box.append(chip('タグなし', none, () => setTagFilter(none ? [] : [NO_TAG])));
   for (const t of all) {
     const on = state.tags.includes(t);
-    box.append(chip(t, on, () => { state.tags = on ? state.tags.filter((x) => x !== t) : [...state.tags, t]; renderList(); }));
+    const rest = state.tags.filter((x) => x !== NO_TAG);
+    box.append(chip(t, on, () => setTagFilter(on ? rest.filter((x) => x !== t) : [...rest, t])));
   }
 }
 
@@ -443,9 +460,9 @@ function artistChips(input) {
     names.map((n) => el('button', { type: 'button', class: 'chip', onclick: () => { input.value = n; } }, n)));
 }
 
-// タグを押して足す・外す（ヨジャ・ナムジャは、まだどの曲にもなくても出す）
+// タグを押して足す・外す（girls・boys とジャンルの候補は、まだどの曲にもなくても出す）
 function tagChips(input, onChange = () => {}) {
-  const names = [...new Set([...LEAD_TAGS, ...tagList(state.songs)])];
+  const names = [...new Set([...LEAD_TAGS, ...GENRE_TAGS, ...tagList(state.songs)])];
   const box = el('div', { class: 'chips tag-chips', role: 'group', 'aria-label': 'タグ' });
   function draw() {
     box.textContent = '';
@@ -1079,6 +1096,40 @@ async function importFile(file) {
   }
 }
 
+// 設定の「タグ」: 押すと、全部の曲でまとめて名前を変える・消す
+function tagSettings(render) {
+  const names = tagList(state.songs);
+  if (!names.length) return [];
+  const count = (t) => state.songs.filter((s) => (s.tags || []).includes(t)).length;
+  const apply = (from, to, done) => {
+    const before = state.songs;
+    const r = renameTag(state.songs, from, to);
+    state.songs = r.songs;
+    if (!persist() && store.lastSaveError() === 'quota') { state.songs = before; toast(QUOTA_MESSAGE); return; }
+    if (state.tags.includes(from)) state.tags = state.tags.map((t) => (t === from ? to : t)).filter(Boolean);
+    renderList(); render(); toast(done(r.changed));
+  };
+  const act = (t) => openAlert({
+    title: `タグ「${t}」（${count(t)} 曲）`,
+    message: '全部の曲でまとめて変えます',
+    buttons: [
+      { label: '名前を変える', onClick: () => {
+        const to = (window.prompt(`「${t}」の新しい名前`, t) || '').trim();
+        if (!to || to === t) return;
+        apply(t, to, (n) => `${n} 曲のタグを「${to}」にしました`);
+      } },
+      { label: '消す', style: 'destructive', onClick: () => apply(t, '', (n) => `${n} 曲から「${t}」を消しました`) },
+      { label: 'やめる', style: 'cancel' },
+    ],
+  });
+  return [
+    el('div', { class: 'sec', text: 'タグ' }),
+    el('div', { class: 'list' }, names.map((t) => el('button', { type: 'button', class: 'cell cell-btn tag-row', onclick: () => act(t) },
+      el('span', { text: t }), el('span', { class: 'val', text: `${count(t)} 曲` })))),
+    el('p', { class: 'footnote', text: '押すと、全部の曲でまとめて名前を変えたり消したりできます。同じ名前にすると 1 つにまとまります' }),
+  ];
+}
+
 function openSettings() {
   const body = el('div', {});
   const render = () => {
@@ -1119,6 +1170,7 @@ function openSettings() {
         el('li', { text: '「認証情報」→「API キー」を作り、ウェブサイトを https://kk-corder.github.io/* に、API を YouTube Data API v3 だけに制限する' }),
         el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
+      ...tagSettings(render),
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
@@ -1146,6 +1198,7 @@ function init() {
     persist();
   }
   if (loaded.corrupt) toast('保存していたデータが読めなかったため、別の場所に残して空から始めます');
+  state.tags = loadTagFilter();
   if (DEMO) document.getElementById('demo-badge').hidden = false;
 
   document.getElementById('add-button').addEventListener('click', openAdd);

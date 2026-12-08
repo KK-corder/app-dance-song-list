@@ -253,3 +253,4 @@ html.video-full, html.video-full body { overflow: hidden; }
 .tag-filter::-webkit-scrollbar { display: none; }
 .tag-filter .chip { flex: none; min-height: 32px; padding: 5px 12px; }
 .tag-filter[hidden] { display: none; }
+.tag-row { display: flex; color: var(--label); }

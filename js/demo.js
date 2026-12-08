@@ -11,16 +11,16 @@ function v(n, title, channel) {
 export function demoSongs(now = new Date().toISOString()) {
   const rows = [
     ['want', 'Paper Lantern Parade', 'Moonlit Ferry', ['スタジオ'], 'コーラス1', '', 1],
-    ['want', 'Velvet Signal', 'The Quiet Arcade', ['ヨジャ', 'Choreo'], '', 'テンポ速め。0.75 から', 2],
+    ['want', 'Velvet Signal', 'The Quiet Arcade', ['girls', 'Choreo'], '', 'テンポ速め。0.75 から', 2],
     ['want', 'Cloudberry Drive', 'Saki Hoshino', [], '1A・1B・コーラス1', '', null],
-    ['next', 'Midnight Runner', 'Neon Harbor', ['ナムジャ', 'スタジオ', 'エモゼミ'], '1A・1B・コーラス1', '', 3],
+    ['next', 'Midnight Runner', 'Neon Harbor', ['boys', 'スタジオ', 'エモゼミ'], '1A・1B・コーラス1', '', 3],
     ['next', 'Blue Hour', 'Glass Orchard', [], '', '動画をまだ選んでいない', null],
-    ['next', 'Lemon Soda Skies', 'Kaito Ame', ['ヨジャ', 'ヒップホップ', 'mobHP'], 'イントロ・1A', '', 4],
-    ['next', 'Gravity Waltz', 'Orbit Lane', ['ナムジャ', 'スタジオ'], 'ダンスブレイク・ラストコーラス', '腕の角度を鏡で見る', 5],
-    ['next', 'Paper Planes Again', 'Hana & the Tides', ['ヨジャ', 'Choreo'], 'コーラス2', '', 6],
+    ['next', 'Lemon Soda Skies', 'Kaito Ame', ['girls', 'ヒップホップ', 'mobHP'], 'イントロ・1A', '', 4],
+    ['next', 'Gravity Waltz', 'Orbit Lane', ['boys', 'スタジオ'], 'ダンスブレイク・ラストコーラス', '腕の角度を鏡で見る', 5],
+    ['next', 'Paper Planes Again', 'Hana & the Tides', ['girls', 'Choreo'], 'コーラス2', '', 6],
     ['next', 'Static Bloom', 'Rina Kuze', [], 'Cメロ・ラストコーラス', '撮り直すかも', 7],
     ['next', 'Sunday Satellite', 'Low Tide Club', ['エモゼミ'], 'コーラス1', '', 8],
-    ['posted', 'Copper Moon', 'Velvet Ferris', ['ヨジャ', 'スタジオ'], '2A・2B', '', 9],
+    ['posted', 'Copper Moon', 'Velvet Ferris', ['girls', 'スタジオ'], '2A・2B', '', 9],
     ['posted', 'Afterglow Stairs', 'Mio Saeki', ['Choreo'], 'ラストコーラス', '', 10],
   ];
   const order = {};

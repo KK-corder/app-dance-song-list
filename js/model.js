@@ -361,8 +361,12 @@ export function practicedLabel(iso, now = new Date()) {
 
 // ---- タグで絞る ----
 
-// 先に並べるタグ（ヨジャ・ナムジャ）。ほかは多い順
-export const LEAD_TAGS = ['ヨジャ', 'ナムジャ'];
+// 先に並べるタグ（girls・boys）。ほかは多い順
+export const LEAD_TAGS = ['girls', 'boys'];
+// 曲の画面で、どの曲にもまだなくても出すジャンルの候補
+export const GENRE_TAGS = ['ヒップホップ', 'ジャズ', 'ハウス', 'ロック', 'ポップ', 'ワック', 'ヒール'];
+// 一覧の上の「タグなし」（どのタグも付いていない曲だけ）
+export const NO_TAG = '\u0000タグなし';
 
 export function tagList(songs) {
   const n = new Map();
@@ -376,6 +380,7 @@ export function tagList(songs) {
 export function hasAllTags(song, picked) {
   if (!picked || !picked.length) return true;
   const tags = song.tags || [];
+  if (picked.includes(NO_TAG)) return tags.length === 0;
   return picked.every((t) => tags.includes(t));
 }
 
@@ -402,4 +407,16 @@ export function applyFill(existing, imported, now = new Date().toISOString()) {
     return { ...s, artist, tags, updatedAt: now };
   });
   return { songs, filled };
+}
+
+// タグの名前を全部の曲で変える（同じ名前が既にあれば 1 つにまとめる）。to が空なら消す
+export function renameTag(songs, from, to, now = new Date().toISOString()) {
+  const next = parseTags(to || '')[0] || '';
+  let changed = 0;
+  const out = songs.map((s) => {
+    if (!(s.tags || []).includes(from)) return s;
+    changed += 1;
+    return { ...s, tags: parseTags(s.tags.map((t) => (t === from ? next : t)).filter(Boolean)), updatedAt: now };
+  });
+  return { songs: out, changed };
 }
