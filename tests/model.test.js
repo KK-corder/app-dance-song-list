@@ -4,6 +4,7 @@ import {
   normalizeSongs, STORAGE_KEY, API_KEY_STORAGE_KEY, STAGE_IDS, normalizeSong, parseStored, serializeStored, songsInStage,
   matchesQuery, countByStage, createSong, setStage, moveStage, reorderInStage, updateSong, removeSong,
   buildExport, exportFileName, parseImport, applyImport, parseTags, normalizePostUrl, formatTime,
+  stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -15,7 +16,7 @@ const makeId = () => `id-${++n}`;
 
 test('保存キーは dance-song-list-v1 のまま', () => {
   assert.equal(STORAGE_KEY, 'dance-song-list-v1');
-  assert.deepEqual(STAGE_IDS, ['want', 'next', 'practicing', 'filmed', 'posted']);
+  assert.deepEqual(STAGE_IDS, ['want', 'next', 'posted']);
 });
 
 test('旧い形（rate・loop・postUrl のない曲）を読んでも落ちず、既定値が入る', () => {
@@ -41,7 +42,7 @@ test('取り込み用の最小の形（title と stage だけ）を補って読�
   assert.equal(r.songs.length, 3);
   assert.equal(r.skipped, 0);
   assert.equal(r.songs[2].stage, 'want'); // 段階がなければ「やりたい」
-  assert.deepEqual(r.counts, { want: 2, next: 1, practicing: 0, filmed: 0, posted: 0 });
+  assert.deepEqual(r.counts, { want: 2, next: 1, posted: 0 });
   for (const s of r.songs) {
     assert.ok(s.id);
     assert.equal(s.rate, 1);
@@ -114,19 +115,20 @@ test('次の段階へ・前の段階へ。動かした曲は移った先の最�
   let songs = demoSongs(NOW);
   const id = songsInStage(songs, 'next')[0].id;
   songs = moveStage(songs, id, 1, NOW);
-  assert.equal(songs.find((s) => s.id === id).stage, 'practicing');
-  const prac = songsInStage(songs, 'practicing');
+  assert.equal(songs.find((s) => s.id === id).stage, 'posted');
+  const prac = songsInStage(songs, 'posted');
   assert.equal(prac[prac.length - 1].id, id);
-  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.order), [0, 1]); // 抜けた所を詰める
+  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.order), [0, 1, 2, 3, 4, 5]); // 抜けた所を詰める
   store.save(songs);
   const reloaded = createStore({ storage, key: STORAGE_KEY }).load();
-  assert.equal(reloaded.songs.find((s) => s.id === id).stage, 'practicing');
+  assert.equal(reloaded.songs.find((s) => s.id === id).stage, 'posted');
   // 右スワイプで戻す
   const back = moveStage(reloaded.songs, id, -1, NOW);
   assert.equal(back.find((s) => s.id === id).stage, 'next');
   // 端では動かない
   const posted = songsInStage(songs, 'posted')[0].id;
   assert.equal(moveStage(songs, posted, 1, NOW), songs);
+  assert.equal(nextStage('next'), 'posted'); // 3 つの段階: 候補 → 次のスタジオ → 投稿済み
   const want = songsInStage(songs, 'want')[0].id;
   assert.equal(moveStage(songs, want, -1, NOW), songs);
 });
@@ -187,7 +189,7 @@ test('書き出した JSON に API キーが入っていない', () => {
   assert.equal(data.version, 1);
   assert.equal(data.exportedAt, NOW);
   assert.equal(data.songs.length, 12);
-  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
+  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
 });
 
 test('書き出し→読み込みで同じ曲に戻る', () => {
@@ -248,4 +250,38 @@ test('同じ id の曲が 2 つあれば、2 つ目に新しい id を付ける�
   ], { now: NOW, makeId: () => 'fresh-id' });
   assert.equal(skipped, 0);
   assert.deepEqual(songs.map((s) => [s.id, s.title]), [['dup', 'A'], ['fresh-id', 'B'], ['other', 'C']]);
+});
+
+test('前の形の「練習中」「撮った」の曲は「次のスタジオ」に入り、もとの次やるのあとに 練習中 → 撮った の順で並ぶ', () => {
+  const raw = JSON.stringify({ version: 1, songs: [
+    { id: 'f', title: '撮った曲', stage: 'filmed', order: 0 },
+    { id: 'p2', title: '練習中 2', stage: 'practicing', order: 1 },
+    { id: 'n', title: '次やる曲', stage: 'next', order: 0 },
+    { id: 'p1', title: '練習中 1', stage: 'practicing', order: 0 },
+    { id: 'w', title: '候補の曲', stage: 'want', order: 0 },
+  ] });
+  const { songs } = parseStored(raw, { now: NOW });
+  assert.equal(songs.length, 5);
+  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.id), ['n', 'p1', 'p2', 'f']);
+  assert.deepEqual(songsInStage(songs, 'next').map((s) => s.order), [0, 1, 2, 3]);
+  assert.equal(stageLabel('want'), '候補');
+  assert.equal(stageLabel('next'), '次のスタジオ');
+  // 取り込みのファイルでも同じ
+  const r = parseImport(JSON.stringify({ songs: [{ title: 'A', stage: 'filmed' }] }), { now: NOW, makeId });
+  assert.equal(r.songs[0].stage, 'next');
+});
+
+test('撮った動画の 1 コマは JPEG の data URL で上限以下のものだけ残り、書き出し→読み込みで戻る', () => {
+  const thumb = 'data:image/jpeg;base64,' + 'A'.repeat(1000);
+  const ok = normalizeSong({ title: 't', stage: 'next', myVideo: { thumb, duration: 42.37, name: 'IMG_0001.MOV', addedAt: NOW } });
+  assert.deepEqual(ok.myVideo, { thumb, duration: 42.4, name: 'IMG_0001.MOV', addedAt: NOW });
+  for (const bad of [
+    { thumb: 'data:image/png;base64,AAAA' },
+    { thumb: 'javascript:alert(1)' },
+    { thumb: 'data:image/jpeg;base64,' + 'A'.repeat(MY_VIDEO_THUMB_MAX) },
+    { thumb: 'data:image/jpeg;base64,AA"><img' },
+    'x', null,
+  ]) assert.equal(normalizeSong({ title: 't', stage: 'next', myVideo: bad }).myVideo, null, JSON.stringify(bad).slice(0, 40));
+  const back = parseImport(JSON.stringify(buildExport([ok], NOW)), { now: NOW });
+  assert.deepEqual(back.songs[0].myVideo, ok.myVideo);
 });

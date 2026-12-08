@@ -2,7 +2,7 @@
 import {
   STAGES, RATES, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
-  setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, normalizePostUrl,
+  setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
@@ -12,6 +12,7 @@ import { createPractice } from './practice.js';
 import { createFakePlayer, createYouTubePlayer } from './player.js';
 import { classifyGesture, settleSwipe, clampSwipe, dropIndex } from './gesture.js';
 import { demoSongs, fakeSearch, demoDuration } from './demo.js';
+import { frameFromVideo } from './myvideo.js';
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === '1';
@@ -182,6 +183,12 @@ function confirmDelete(song, after) {
 
 // ---------- 一覧 ----------
 
+function rowNote(song) {
+  const sub = subtitle(song);
+  if (!song.myVideo) return sub;
+  return sub ? `${sub} · 撮った動画あり` : '撮った動画あり';
+}
+
 function subtitle(song) {
   if (song.parts) return song.parts;
   if (song.tags.length) return song.tags.join(' · ');
@@ -230,7 +237,7 @@ function rowEl(song, rows) {
     thumbEl(song.video),
     el('div', { class: 'texts' },
       el('div', { class: 't1', text: song.title }),
-      subtitle(song) ? el('div', { class: 't2', text: subtitle(song) }) : null),
+      rowNote(song) ? el('div', { class: 't2', text: rowNote(song) }) : null),
     state.editing ? handle : el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
   wrap.append(leftActs, rightActs, content);
 
@@ -667,23 +674,49 @@ function openSong(id) {
       el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), fieldCell('段階', stage), fieldCell('タグ', tags), fieldCell('やるパート', parts)),
       el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
     ];
-    if (song.stage === 'filmed' || song.stage === 'posted') {
-      const url = el('input', { class: 'field-input', type: 'url', value: song.postUrl, placeholder: 'https://', autocomplete: 'off', inputmode: 'url' });
-      const cells = [fieldCell('投稿した動画', url)];
-      if (song.postUrl) {
-        const a = el('a', { class: 'cell cell-btn', target: '_blank', rel: 'noopener noreferrer' }, '投稿した動画を開く');
-        a.href = song.postUrl; // https:// で始まるものだけが保存されている
-        cells.push(a);
-      }
-      url.addEventListener('change', () => {
-        const v = normalizePostUrl(url.value);
-        if (url.value.trim() && !v) { toast('https:// で始まる URL だけ保存できます'); url.value = get().postUrl; return; }
-        save({ postUrl: v });
-        renderDetails();
-      });
-      groups.push(el('div', { class: 'list' }, cells));
-    }
+    groups.push(...myVideoGroup(song));
     details.append(...groups);
+  }
+
+  // 撮った動画: 写真アプリの動画から 1 コマを切り出して貼る（動画そのものは保存しない）
+  function myVideoGroup(song) {
+    const input = el('input', { type: 'file', accept: 'video/*' });
+    input.hidden = true;
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      toast('動画から 1 コマを取り出しています…');
+      try {
+        const myVideo = await frameFromVideo(file);
+        if (!get()) return;
+        save({ myVideo });
+        renderList();
+        renderDetails();
+        toast('撮った動画の 1 コマを貼りました');
+      } catch {
+        toast('この動画から 1 コマを取り出せませんでした');
+      }
+    });
+    const pick = (label) => el('button', { type: 'button', class: 'cell cell-btn', onclick: () => input.click() }, label);
+    const out = [el('div', { class: 'sec', text: '撮った動画' })];
+    if (song.myVideo) {
+      const v = song.myVideo;
+      const added = v.addedAt ? new Date(v.addedAt) : null;
+      const info = [v.duration ? `長さ ${formatTime(v.duration)}` : '', added ? `${added.getMonth() + 1}/${added.getDate()} に貼った` : ''].filter(Boolean).join(' · ');
+      out.push(el('div', { class: 'list' },
+        el('div', { class: 'cell my-video' },
+          el('img', { class: 'my-video-thumb', alt: '撮った動画の 1 コマ', src: v.thumb }),
+          el('div', { class: 'texts' }, el('div', { class: 't1', text: info || '撮った動画' }), v.name ? el('div', { class: 't2', text: v.name }) : null)),
+        pick('選び直す'),
+        el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => { save({ myVideo: null }); renderList(); renderDetails(); } }, '外す')),
+      el('p', { class: 'footnote', text: '動画そのものは写真アプリに残ります。ここには 1 コマの絵だけを保存します' }));
+    } else {
+      out.push(el('div', { class: 'list' }, pick('写真から選ぶ')),
+        el('p', { class: 'footnote', text: '撮った動画を選ぶと、1 コマを切り出して曲に貼ります。動画そのものは保存しません' }));
+    }
+    out.push(input);
+    return out;
   }
 
   mountVideo();

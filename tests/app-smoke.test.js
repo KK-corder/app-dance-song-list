@@ -72,18 +72,18 @@ function swipe(row, dx) {
   c.dispatchEvent(new FakeEvent('pointerup', { clientX: 200 + dx, clientY: 12, pointerId: 1 }));
 }
 
-test('デモ: 5 つの段階を切り替えると各段階の曲が出て、数が合う。検索で絞れる', async () => {
+test('デモ: 3 つの段階を切り替えると各段階の曲が出て、数が合う。検索で絞れる', async () => {
   await boot();
-  assert.equal($$('#stage-seg .seg-item').length, 5);
-  assert.deepEqual(segCounts(), [3, 3, 2, 2, 2]);
-  const ids = ['want', 'next', 'practicing', 'filmed', 'posted'];
+  assert.equal($$('#stage-seg .seg-item').length, 3);
+  assert.deepEqual(segCounts(), [3, 7, 2]);
+  const ids = ['want', 'next', 'posted'];
   ids.forEach((id, i) => {
     clickStage(id);
     assert.equal($$('.swipe').length, segCounts()[i], id);
     assert.match($('#section-head').textContent, new RegExp(`· ${segCounts()[i]} 曲`));
   });
   const input = $('#search-input');
-  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['ブレイク', 'practicing', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
+  for (const [q, stage, expect] of [['midnight', 'next', ['Midnight Runner']], ['ブレイク', 'next', ['Gravity Waltz']], ['mobHP', 'next', ['Lemon Soda Skies']]]) {
     input.value = q;
     input.dispatchEvent(new FakeEvent('input'));
     clickStage(stage);
@@ -116,14 +116,14 @@ test('デモ: 左スワイプ「次の段階へ」で移り、再読み込みし
   assert.equal(first.querySelector('.row-content').style.transform, 'translateX(-172px)');
   first.querySelector('.act-next').click();
   assert.ok(!rowTitles().includes(title));
-  clickStage('practicing');
+  clickStage('posted');
   assert.ok(rowTitles().includes(title));
   assert.equal(storage.getItem(STORAGE_KEY), null); // デモは本物のキーに書かない
   assert.ok(storage.getItem(DEMO_STORAGE_KEY).includes(title));
 
   // 再読み込み
   await boot({ storage });
-  clickStage('practicing');
+  clickStage('posted');
   assert.equal(rowTitles()[rowTitles().length - 1], title);
   // 右スワイプで戻す
   const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === title);
@@ -217,7 +217,7 @@ test('デモ: 曲を足すと作り物の検索で 1 本目が付き、ほかの
 test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わり、閉じて開き直すと速さ・反転・区間が戻る', async () => {
   const storage = memoryStorage();
   await boot({ storage });
-  clickStage('practicing');
+  clickStage('next');
   const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Paper Planes Again');
   row.querySelector('.row-content').click();
   await wait(5);
@@ -252,7 +252,7 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   await closeAllSheets();
 
   await boot({ storage }); // 開き直す（再読み込みしてから）
-  clickStage('practicing');
+  clickStage('next');
   $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Paper Planes Again').querySelector('.row-content').click();
   await wait(5);
   sheet = topSheet();
@@ -301,12 +301,12 @@ test('localStorage が例外を投げても画面が出て、「保存できま�
   await boot({ search: '', storageThrows: true });
   assert.equal($('#banner').hidden, false);
   assert.match($('#banner').textContent, /保存できません/);
-  assert.equal($$('#stage-seg .seg-item').length, 5);
+  assert.equal($$('#stage-seg .seg-item').length, 3);
   assert.equal($('#empty-note').hidden, false);
   // デモの ?nostorage=1 でも同じ（Claude が Chrome で見る用）
   await boot({ search: '?demo=1&nostorage=1' });
   assert.equal($('#banner').hidden, false);
-  assert.deepEqual(segCounts(), [3, 3, 2, 2, 2]);
+  assert.deepEqual(segCounts(), [3, 7, 2]);
 });
 
 test('本番の形: キーがないと曲は足され、案内の文が出る', async () => {

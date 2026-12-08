@@ -207,3 +207,7 @@ input.field-input:only-child { text-align: left; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 /* 文字を打つ欄は、純正のアプリと同じく枠を出さない（カーソルで分かる） */
 input:focus-visible, textarea:focus-visible { outline: none; }
+
+/* 撮った動画の 1 コマ（12/8） */
+.my-video { gap: 12px; }
+.my-video-thumb { width: 72px; height: 96px; object-fit: cover; border-radius: 8px; flex: none; background: var(--thumb); }

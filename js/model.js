@@ -6,12 +6,14 @@ export const API_KEY_STORAGE_KEY = 'dance-song-list-youtube-key';
 export const DATA_VERSION = 1;
 
 export const STAGES = [
-  { id: 'want', label: 'やりたい' },
-  { id: 'next', label: '次やる' },
-  { id: 'practicing', label: '練習中' },
-  { id: 'filmed', label: '撮った' },
+  { id: 'want', label: '候補' },
+  { id: 'next', label: '次のスタジオ' },
   { id: 'posted', label: '投稿済み' },
 ];
+// 12/8 に 5 つから 3 つにした。前の形の段階は「次のスタジオ」として読む
+export const OLD_STAGES = { practicing: 'next', filmed: 'next' };
+// 撮った動画の 1 コマ（data URL）の上限。localStorage に 95 曲分を入れても収まる大きさ
+export const MY_VIDEO_THUMB_MAX = 40 * 1024;
 export const STAGE_IDS = STAGES.map((s) => s.id);
 export const RATES = [0.5, 0.75, 1, 1.25];
 export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -71,6 +73,20 @@ export function normalizeLoop(v) {
   return { start, end, on: v.on === true };
 }
 
+// 撮った動画は 1 コマの絵と添え書きだけ（動画そのものは写真アプリに残る）
+export function normalizeMyVideo(v) {
+  if (!v || typeof v !== 'object') return null;
+  const thumb = typeof v.thumb === 'string' ? v.thumb : '';
+  if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb) || thumb.length > MY_VIDEO_THUMB_MAX) return null;
+  const duration = Number(v.duration);
+  return {
+    thumb,
+    duration: Number.isFinite(duration) && duration > 0 ? Math.round(duration * 10) / 10 : 0,
+    name: str(v.name).slice(0, 120),
+    addedAt: typeof v.addedAt === 'string' && !Number.isNaN(Date.parse(v.addedAt)) ? v.addedAt : '',
+  };
+}
+
 export function normalizePostUrl(v) {
   const s = str(v);
   return /^https:\/\/\S+$/i.test(s) ? s : '';
@@ -87,6 +103,9 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
   if (!title) return null;
   let stage = raw.stage;
   if (stage === undefined || stage === null || stage === '') stage = 'want';
+  // 前の段階の曲は、もとの「次やる」の曲のあとに、練習中 → 撮ったの順で並べる（renumber で 0,1,2… に戻る）
+  const oldOffset = { practicing: 1e6, filmed: 2e6 }[stage] ?? 0;
+  if (Object.hasOwn(OLD_STAGES, stage)) stage = OLD_STAGES[stage];
   if (!STAGE_IDS.includes(stage)) return null;
   const rate = Number(raw.rate);
   const order = Number(raw.order);
@@ -109,7 +128,8 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
     mirror: raw.mirror === true,
     loop: normalizeLoop(raw.loop),
     postUrl: normalizePostUrl(raw.postUrl),
-    order: Number.isFinite(order) ? order : Number.MAX_SAFE_INTEGER,
+    myVideo: normalizeMyVideo(raw.myVideo),
+    order: (Number.isFinite(order) ? Math.min(order, 999999) : 999999) + oldOffset,
     createdAt,
     updatedAt: isoOr(raw.updatedAt, createdAt),
   };
@@ -229,7 +249,7 @@ export function removeSong(songs, id) {
 
 export function buildExport(songs, now = new Date().toISOString()) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
-  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'postUrl', 'order', 'createdAt', 'updatedAt'];
+  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt'];
   return {
     version: DATA_VERSION,
     exportedAt: now,
