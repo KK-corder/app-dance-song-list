@@ -7,7 +7,7 @@
 | カテゴリ | アプリ |
 | 状態 | 試作中 |
 | 作る環境 | Mac（Dev） |
-| 公開 | 非公開 |
+| 公開 | https://kk-corder.github.io/app-dance-song-list/ |
 
 <!-- 型の決まりは ~/Dev/_system/rules/repo_format.md §4。見出しの名前と順番を変えない -->
 

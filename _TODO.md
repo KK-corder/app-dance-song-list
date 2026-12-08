@@ -10,12 +10,14 @@
 - [x] ~~要件を決める~~ → 2026-12-07 本人と決めた（`docs/decisions.md`）。README に書いた
 - [x] ~~最初の版を作って点検する~~ → 2026-12-07 夜、Codex の枠が Windows 優先のため Claude が実装（本人了承）。別の会話の Claude の点検で 4 件（追加の二度押し・検索中に開く・スワイプ後のタップ・容量不足の知らせ）を再現して直した。テスト 79 件。Claude が headless Chrome の 390×844 ライト・ダークで、段階の移動と再読み込み・再生の操作と開き直し・追加・`<img onerror>` が文字のまま、を確かめた。報告 `docs/reports/20261207-2233-20261207-01-first-version.md`
 - [ ] （Codex が空いたら・任意）Codex の点検もかける（`codex-run.sh xreview`）
-- [ ] （本人・家で 10 分）YouTube の API キーを作る: [`docs/youtube-api-key.md`](docs/youtube-api-key.md)。課金は有効にしない
+- [x] ~~（本人・家で 10 分）YouTube の API キーを作る: [`docs/youtube-api-key.md`](docs/youtube-api-key.md)。課金は有効にしない~~ → 2026-12-08 本人が作った
+- [x] ~~段階を 3 つに・撮った動画の 1 コマを貼る~~ → 2026-12-08 Claude が実装・点検（テスト 81 件・Chrome 11 項目）`78f2fdd`。[ブリーフ](docs/briefs/20261208-01-three-stages-and-my-video.md)
+- [ ] （本人）iPhone で https://kk-corder.github.io/app-dance-song-list/ を開いて「ホーム画面に追加」→ 設定にキーを貼る → 曲を 1 曲足して振り動画が付くか・写真の動画から 1 コマが貼れるかを見る
 
 ## 🟡 そのあと
 
 - [ ] （Claude）点検が通ったら、リマインダーの Choreo 95 件を `~/WorkSpace/_system/scripts/bin/reminders_ek list Choreo`（サンドボックスの外）で読み、`import/choreo.import.json`（git に入れない）に変える。【次やる】→ 次やる・【やりたい】→ やりたい、【スタジオ】【エモゼミ】【mobHP】【Choreo】はタグにし、その曲の段階を本人に聞いてから作る
-- [ ] （Claude）本人に確かめてから `app-dance-song-list` を非公開で作り、公開にして Pages で配信する（`mobile-pwa` §6）
+- [x] ~~（Claude）本人に確かめてから `app-dance-song-list` を非公開で作り、公開にして Pages で配信する（`mobile-pwa` §6）~~ → 2026-12-08 本人の OK で公開: https://kk-corder.github.io/app-dance-song-list/ （12/14 の組織への引っ越しのときに一緒に移す）
 - [ ] （本人）iPhone で読み込み、件数が 95 と合ったら、リマインダーの Choreo を消してよいか Claude に言う（消すのは本人の確認のあと）
 
 ## 🟢 いつか
