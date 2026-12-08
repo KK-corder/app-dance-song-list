@@ -293,9 +293,9 @@ test('撮った動画の 1 コマは JPEG の data URL で上限以下のもの�
 test('やるパートは選択肢の順に並び、選択肢にない前の文字は後ろに残る。アーティストの候補は多い順', () => {
   assert.equal(joinParts(['chorus1', '1A']), '1A・chorus1');
   // 前のカタカナの名前は今の名前に直る（やるパートとパートの印の両方）。空白を含む名前は切らない
-  const old = normalizeSong({ title: 't', parts: 'ラストコーラス・イントロ・ダンスブレイク', marks: { イントロ: 3, コーラス1: 40 } });
+  const old = normalizeSong({ title: 't', parts: 'ラストコーラス・イントロ・ダンスブレイク', marks: { イントロ: 3, コーラス1: 40, Cメロ: 90 } });
   assert.equal(old.parts, 'intro・dance break・last chorus');
-  assert.deepEqual(old.marks, { intro: 3, chorus1: 40 });
+  assert.deepEqual(old.marks, { intro: 3, chorus1: 40, bridge: 90 });
   assert.deepEqual(splitParts('dance break・last chorus'), ['dance break', 'last chorus']);
   assert.equal(joinParts('サビだけ・1A'), '1A・サビだけ');
   assert.deepEqual(splitParts('1A・ chorus1、1A'), ['1A', 'chorus1']);

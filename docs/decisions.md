@@ -56,4 +56,4 @@
 ー `dance-song-list-tag-kinds`・書き出しの `tagKinds` に入る）
 - 絞り込みは「同じ種類の中はどれか、種類どうしは全部」（girls と boys を押すと両方、girls と hiphop なら両方を持つ曲）
 - タグは空白で切らない（new school のため）。区切りは読点・カンマ・改行・【】
-- やるパートの名前を英語に（intro・chorus1・chorus2・dance break・last chorus・outro。1A などと Cメロはそのまま）。前のカタカナの名前は、読み込むときにやるパートとパートの印の両方で今の名前に直す
+- やるパートの名前を英語に（intro・chorus1・chorus2・dance break・last chorus・outro。1A などはそのまま。Cメロは同じ日に本人の返事で bridge に）。前のカタカナの名前は、読み込むときにやるパートとパートの印の両方で今の名前に直す

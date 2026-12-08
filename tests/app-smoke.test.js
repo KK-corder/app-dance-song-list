@@ -503,7 +503,7 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   artistChips[0].click();
   assert.equal(fields[1].value, name);
   const partChips = () => sheet.querySelectorAll('.parts-picker .chip');
-  assert.deepEqual(partChips().map((c) => c.textContent), ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'Cメロ', 'dance break', 'last chorus', 'outro']);
+  assert.deepEqual(partChips().map((c) => c.textContent), ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'bridge', 'dance break', 'last chorus', 'outro']);
   partChips().find((c) => c.textContent === 'chorus1').click();
   partChips().find((c) => c.textContent === '1A').click();
   partChips().find((c) => c.textContent === '2B').click();

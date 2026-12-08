@@ -21,9 +21,9 @@ export const RATE_CHOICES = [0.25, 0.5, 0.75, 1, 1.25, 1.5];
 const RATE_MIN = 0.25;
 const RATE_MAX = 2;
 // やるパートの選択肢（本人 2026-12-08）。保存は「1A・コーラス1」の文字
-export const PART_OPTIONS = ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'Cメロ', 'dance break', 'last chorus', 'outro'];
+export const PART_OPTIONS = ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'bridge', 'dance break', 'last chorus', 'outro'];
 // 2026-12-08 までの名前（読み込むときに今の名前へ直す。やるパートとパートの印の両方）
-const OLD_PART_NAMES = { イントロ: 'intro', コーラス1: 'chorus1', コーラス2: 'chorus2', ダンスブレイク: 'dance break', ラストコーラス: 'last chorus', アウトロ: 'outro' };
+const OLD_PART_NAMES = { イントロ: 'intro', コーラス1: 'chorus1', コーラス2: 'chorus2', ダンスブレイク: 'dance break', ラストコーラス: 'last chorus', アウトロ: 'outro', Cメロ: 'bridge' };
 export const partName = (p) => OLD_PART_NAMES[p] || p;
 
 export function normalizeRate(v) {
