@@ -4,6 +4,7 @@ import {
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
+  tagList, hasAllTags, countFillTargets, applyFill, LEAD_TAGS,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -27,7 +28,7 @@ const store = createStore({
   apiKeyKey: DEMO ? 'dance-song-list-demo-youtube-key' : API_KEY_STORAGE_KEY,
 });
 
-const state = { songs: [], stage: 'next', query: '', editing: false, storageOk: true };
+const state = { songs: [], stage: 'next', query: '', tags: [], editing: false, storageOk: true };
 
 // ページそのものは拡大しない（ボタンの連打・ピンチで画面が大きくならないように）。動画の拡大は動画の上の受け皿でする
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -152,6 +153,7 @@ function openSheet({ title, left, right, body, onClose, className = '' }) {
 }
 
 function openAlert({ title, message, buttons }) {
+  buttons = buttons.filter(Boolean);
   let wrap;
   const close = () => wrap.remove();
   const box = el('div', { class: 'alert', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title },
@@ -350,8 +352,27 @@ function rowEl(song, rows) {
   return wrap;
 }
 
+// 一覧の上のタグの丸ボタン。押したタグを全部持つ曲だけを出す
+function renderTagFilter() {
+  const box = document.getElementById('tag-filter');
+  if (!box) return;
+  const all = tagList(state.songs);
+  state.tags = state.tags.filter((t) => all.includes(t));
+  box.textContent = '';
+  box.hidden = all.length === 0;
+  if (!all.length) return;
+  const chip = (label, on, onclick) => el('button', { type: 'button', class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick }, label);
+  box.append(chip('すべて', state.tags.length === 0, () => { state.tags = []; renderList(); }));
+  for (const t of all) {
+    const on = state.tags.includes(t);
+    box.append(chip(t, on, () => { state.tags = on ? state.tags.filter((x) => x !== t) : [...state.tags, t]; renderList(); }));
+  }
+}
+
 function renderList() {
-  const counts = countByStage(state.songs, state.query);
+  renderTagFilter();
+  const pool = state.songs.filter((s) => hasAllTags(s, state.tags));
+  const counts = countByStage(pool, state.query);
   const seg = document.getElementById('stage-seg');
   seg.textContent = '';
   for (const s of STAGES) {
@@ -364,7 +385,7 @@ function renderList() {
     }, el('span', { class: 'seg-label', text: s.label }), el('span', { class: 'seg-count', text: String(counts[s.id]) })));
   }
 
-  const rows = songsInStage(state.songs, state.stage).filter((s) => matchesQuery(s, state.query));
+  const rows = songsInStage(state.songs, state.stage).filter((s) => matchesQuery(s, state.query) && hasAllTags(s, state.tags));
   document.getElementById('section-head').textContent = `${stageLabel(state.stage)} · ${rows.length} 曲`;
   const list = document.getElementById('song-list');
   list.textContent = '';
@@ -372,7 +393,7 @@ function renderList() {
   rows.forEach((s) => list.append(rowEl(s, rows)));
   const empty = document.getElementById('empty-note');
   empty.hidden = rows.length > 0;
-  empty.textContent = state.query ? '見つかりません' : `${stageLabel(state.stage)}の曲はありません`;
+  empty.textContent = state.query || state.tags.length ? '見つかりません' : `${stageLabel(state.stage)}の曲はありません`;
   document.getElementById('list-hint').textContent = rows.length === 0 ? ''
     : state.editing ? '≡ を掴んで上下に動かすと並べ替えられます'
       : '左にスワイプで次の段階へ · 右にスワイプで前の段階へ';
@@ -422,6 +443,30 @@ function artistChips(input) {
     names.map((n) => el('button', { type: 'button', class: 'chip', onclick: () => { input.value = n; } }, n)));
 }
 
+// タグを押して足す・外す（ヨジャ・ナムジャは、まだどの曲にもなくても出す）
+function tagChips(input, onChange = () => {}) {
+  const names = [...new Set([...LEAD_TAGS, ...tagList(state.songs)])];
+  const box = el('div', { class: 'chips tag-chips', role: 'group', 'aria-label': 'タグ' });
+  function draw() {
+    box.textContent = '';
+    const cur = parseTags(input.value);
+    for (const n of names) {
+      const on = cur.includes(n);
+      box.append(el('button', {
+        type: 'button', class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
+        onclick: () => {
+          input.value = (on ? cur.filter((x) => x !== n) : [...cur, n]).join('、');
+          onChange(parseTags(input.value));
+          draw();
+        },
+      }, n));
+    }
+  }
+  input.addEventListener('input', draw);
+  draw();
+  return box;
+}
+
 function openAdd() {
   const title = el('input', { class: 'field-input', type: 'text', placeholder: '必須', autocomplete: 'off', enterkeyhint: 'next' });
   const artist = el('input', { class: 'field-input', type: 'text', placeholder: '任意', autocomplete: 'off' });
@@ -432,7 +477,7 @@ function openAdd() {
   const chips = artistChips(artist);
   const body = el('div', {},
     el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), chips ? el('div', { class: 'cell chips-cell' }, chips) : null),
-    el('div', { class: 'list' }, fieldCell('段階', stage), fieldCell('タグ', tags)),
+    el('div', { class: 'list' }, fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags))),
     el('div', { class: 'sec', text: 'やるパート' }),
     el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
     el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
@@ -873,7 +918,7 @@ function openSong(id) {
 
     const groups = [
       el('div', { class: 'sec', text: '詳細' }),
-      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), fieldCell('段階', stage), fieldCell('タグ', tags)),
+      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
       el('div', { class: 'sec', text: 'やるパート' }),
       el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
       el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
@@ -990,15 +1035,30 @@ async function importFile(file) {
   if (!r.ok) { toast(r.error); return; }
   if (!r.songs.length) { toast(`読み込める曲がありませんでした（飛ばした行 ${r.skipped}）`); return; }
   const lines = STAGES.map((s) => `${s.label} ${r.counts[s.id]}`).join('・');
+  const same = countFillTargets(state.songs, r.songs);
   openAlert({
     title: `${r.songs.length} 曲を読み込みます`,
-    message: `${lines}${r.skipped ? `\n形の合わない ${r.skipped} 行は飛ばします` : ''}\n今の ${state.songs.length} 曲に足すか、置き換えるかを選んでください`,
+    message: `${lines}${r.skipped ? `\n形の合わない ${r.skipped} 行は飛ばします` : ''}\n今の ${state.songs.length} 曲に足すか、置き換えるかを選んでください${same ? `\n「同じ曲名に足す」は、今ある同じ曲名の ${same} 曲に、アーティスト（空のときだけ）とタグを足します` : ''}`,
     buttons: [
+      same ? { label: `同じ曲名の ${same} 曲に足す`, onClick: () => doFill() } : null,
       { label: '追加する', onClick: () => doImport('add') },
       { label: '置き換える', style: 'destructive', onClick: () => doImport('replace') },
       { label: 'やめる', style: 'cancel' },
     ],
   });
+  function doFill() {
+    const before = state.songs;
+    const f = applyFill(state.songs, r.songs);
+    state.songs = f.songs;
+    if (!persist() && store.lastSaveError() === 'quota') {
+      state.songs = before;
+      renderList();
+      toast(`${QUOTA_MESSAGE}。読み込みを取りやめました`);
+      return;
+    }
+    renderList();
+    toast(`${f.filled} 曲にアーティスト・タグを足しました`);
+  }
   function doImport(mode) {
     const before = state.songs;
     state.songs = applyImport(state.songs, r.songs, mode);

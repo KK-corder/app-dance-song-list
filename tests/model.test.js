@@ -6,7 +6,7 @@ import {
   buildExport, exportFileName, parseImport, applyImport, parseTags, normalizePostUrl, formatTime,
   stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
   joinParts, splitParts, knownArtists,
-  practicedLabel,
+  practicedLabel, tagList, hasAllTags, applyFill, countFillTargets,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -319,4 +319,38 @@ test('最後に練習した日: 前の形は空、今日・昨日・n 日前の�
   const s = normalizeSong({ title: 't', practicedAt: '2026-12-05T10:00:00.000Z' });
   const back = parseImport(JSON.stringify(buildExport([s], NOW)), { now: NOW });
   assert.equal(back.songs[0].practicedAt, '2026-12-05T10:00:00.000Z');
+});
+
+test('タグで絞る: ヨジャ・ナムジャを先に、ほかは多い順。選んだタグを全部持つ曲だけ', () => {
+  const songs = [
+    normalizeSong({ title: 'a', tags: ['Choreo', 'ナムジャ'] }),
+    normalizeSong({ title: 'b', tags: ['Choreo', 'ヨジャ', 'ヒップホップ'] }),
+    normalizeSong({ title: 'c', tags: ['ヨジャ'] }),
+  ];
+  assert.deepEqual(tagList(songs), ['ヨジャ', 'ナムジャ', 'Choreo', 'ヒップホップ']);
+  assert.deepEqual(songs.filter((s) => hasAllTags(s, ['ヨジャ'])).map((s) => s.title), ['b', 'c']);
+  assert.deepEqual(songs.filter((s) => hasAllTags(s, ['ヨジャ', 'Choreo'])).map((s) => s.title), ['b']);
+  assert.equal(songs.filter((s) => hasAllTags(s, [])).length, 3);
+});
+
+test('同じ曲名に足す: アーティストは空のときだけ・タグは足す・ほかは変えない・曲は増えない', () => {
+  const mine = [
+    normalizeSong({ id: '1', title: 'Super shy', stage: 'next', tags: ['Choreo'], note: 'メモ', parts: '1A' }),
+    normalizeSong({ id: '2', title: 'Run', artist: '自分で入れた', stage: 'want' }),
+    normalizeSong({ id: '3', title: 'Other', stage: 'want' }),
+  ];
+  const fill = parseImport(JSON.stringify({ songs: [
+    { title: ' super shy ', artist: 'NewJeans', tags: ['ヨジャ'] },
+    { title: 'Run', artist: '別の人', tags: ['ナムジャ'] },
+    { title: 'Not in list', artist: 'X', tags: ['ヨジャ'] },
+  ] })).songs;
+  assert.equal(countFillTargets(mine, fill), 2);
+  const { songs, filled } = applyFill(mine, fill, NOW);
+  assert.equal(filled, 2);
+  assert.equal(songs.length, 3);
+  assert.deepEqual(songs[0], { ...mine[0], artist: 'NewJeans', tags: ['Choreo', 'ヨジャ'], updatedAt: NOW });
+  assert.equal(songs[1].artist, '自分で入れた');
+  assert.deepEqual(songs[1].tags, ['ナムジャ']);
+  assert.equal(songs[2], mine[2]);
+  assert.equal(applyFill(songs, fill, NOW).filled, 0, 'もう一度やっても変わらない');
 });

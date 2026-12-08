@@ -358,3 +358,48 @@ export function practicedLabel(iso, now = new Date()) {
   if (n === 1) return '昨日練習';
   return `${n} 日前に練習`;
 }
+
+// ---- タグで絞る ----
+
+// 先に並べるタグ（ヨジャ・ナムジャ）。ほかは多い順
+export const LEAD_TAGS = ['ヨジャ', 'ナムジャ'];
+
+export function tagList(songs) {
+  const n = new Map();
+  for (const s of songs || []) for (const t of s.tags || []) n.set(t, (n.get(t) || 0) + 1);
+  const lead = LEAD_TAGS.filter((t) => n.has(t));
+  const rest = [...n.keys()].filter((t) => !LEAD_TAGS.includes(t)).sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b, 'ja'));
+  return [...lead, ...rest];
+}
+
+// 選んだタグを全部持つ曲だけ（何も選んでいなければ全部）
+export function hasAllTags(song, picked) {
+  if (!picked || !picked.length) return true;
+  const tags = song.tags || [];
+  return picked.every((t) => tags.includes(t));
+}
+
+// ---- 同じ曲名の曲に、アーティスト（空のときだけ）とタグを足す ----
+
+const titleKey = (t) => String(t || '').trim().toLowerCase();
+
+export function countFillTargets(existing, imported) {
+  const have = new Set(existing.map((s) => titleKey(s.title)));
+  return new Set(imported.map((s) => titleKey(s.title)).filter((k) => k && have.has(k))).size;
+}
+
+export function applyFill(existing, imported, now = new Date().toISOString()) {
+  const byTitle = new Map();
+  for (const s of imported) if (titleKey(s.title) && !byTitle.has(titleKey(s.title))) byTitle.set(titleKey(s.title), s);
+  let filled = 0;
+  const songs = existing.map((s) => {
+    const src = byTitle.get(titleKey(s.title));
+    if (!src) return s;
+    const artist = (s.artist || '').trim() ? s.artist : (src.artist || '').trim();
+    const tags = parseTags([...(s.tags || []), ...(src.tags || [])]);
+    if (artist === s.artist && tags.length === (s.tags || []).length) return s;
+    filled += 1;
+    return { ...s, artist, tags, updatedAt: now };
+  });
+  return { songs, filled };
+}

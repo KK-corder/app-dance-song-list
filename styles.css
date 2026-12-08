@@ -247,3 +247,9 @@ html.video-full, html.video-full body { overflow: hidden; }
 .skip-flash.back { left: 12px; }
 .skip-flash.forward { right: 12px; }
 @keyframes skip-flash { from { opacity: 1; } to { opacity: 0; } }
+
+/* 一覧の上のタグで絞る丸ボタン（横にスクロール） */
+.tag-filter { flex-wrap: nowrap; overflow-x: auto; padding: 0 16px 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tag-filter::-webkit-scrollbar { display: none; }
+.tag-filter .chip { flex: none; min-height: 32px; padding: 5px 12px; }
+.tag-filter[hidden] { display: none; }

@@ -560,3 +560,44 @@ test('動画: 左右の端を 2 回タップで 5 秒戻す・送る（続ける
   // 効かなかったログインの入口は消した
   assert.ok(!readFileSync(new URL('../js/app.js', import.meta.url), 'utf8').includes('ServiceLogin'));
 });
+
+test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 つ押すと両方を持つ曲だけ）。曲の画面でタグを押して足せる', async () => {
+  const storage = memoryStorage();
+  await boot({ storage });
+  clickStage('next');
+  const chips = () => $$('#tag-filter .chip');
+  assert.deepEqual(chips().slice(0, 3).map((c) => c.textContent), ['すべて', 'ヨジャ', 'ナムジャ']);
+  const all = rowTitles().length;
+  chips().find((c) => c.textContent === 'ヨジャ').click();
+  assert.deepEqual(rowTitles(), ['Lemon Soda Skies', 'Paper Planes Again']);
+  assert.equal(Number($$('#stage-seg .seg-count')[0].textContent), 1, '段階の数も絞った数');
+  chips().find((c) => c.textContent === 'ヒップホップ').click();
+  assert.deepEqual(rowTitles(), ['Lemon Soda Skies']);
+  chips().find((c) => c.textContent === 'すべて').click();
+  assert.equal(rowTitles().length, all);
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Blue Hour').querySelector('.row-content').click();
+  await wait(5);
+  topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'ナムジャ').click();
+  const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === 'Blue Hour');
+  assert.deepEqual(saved.tags, ['ナムジャ']);
+  await closeAllSheets();
+  chips().find((c) => c.textContent === 'ナムジャ').click();
+  assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
+  chips().find((c) => c.textContent === 'すべて').click();
+});
+
+test('読み込み: 同じ曲名の曲に、アーティストとタグだけを足せる（曲は増えない）', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [{ id: 'm', title: 'Super shy', stage: 'next', tags: ['Choreo'] }, { id: 'n', title: 'Kept', stage: 'want' }] }));
+  await boot({ search: '', storage });
+  const input = $('#import-input');
+  input.files = [{ text: async () => JSON.stringify({ songs: [{ title: 'Super shy', artist: 'NewJeans', tags: ['ヨジャ'] }, { title: 'Unknown', tags: ['ナムジャ'] }] }) }];
+  input.dispatchEvent(new FakeEvent('change', { target: input }));
+  await wait(10);
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '同じ曲名の 1 曲に足す').click();
+  const songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
+  assert.equal(songs.length, 2);
+  assert.equal(songs[0].artist, 'NewJeans');
+  assert.deepEqual(songs[0].tags, ['Choreo', 'ヨジャ']);
+  assert.match($('#toast').textContent, /1 曲にアーティスト・タグを足しました/);
+});
