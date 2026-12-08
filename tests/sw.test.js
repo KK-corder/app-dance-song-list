@@ -20,12 +20,13 @@ function loadSw() {
       clients: { claim: () => Promise.resolve() },
     },
     caches: {
-      open: async () => ({ addAll: async (list) => { cachedRequests.push(...list); } }),
+      open: async () => ({ addAll: async (list) => { cachedRequests.push(...list); }, put: async () => {} }),
       match: async () => undefined,
       keys: async () => [],
       delete: async () => true,
     },
-    fetch: async () => ({ ok: true }),
+    fetch: async () => ({ ok: true, clone() { return this; } }),
+    Response: { error: () => ({ ok: false }) },
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
