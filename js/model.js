@@ -512,3 +512,13 @@ export function dropTags(songs, drop = DROPPED_TAGS, now = new Date().toISOStrin
   });
   return { songs: out, changed };
 }
+
+// 一覧の並び: アーティストのアルファベット順、同じアーティストの中は曲名の順。アーティストが空の曲は最後（曲名の順）
+const cmp = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+export function sortByArtist(songs) {
+  return [...songs].sort((x, y) => {
+    const ax = (x.artist || '').trim(), ay = (y.artist || '').trim();
+    if (!ax !== !ay) return ax ? -1 : 1;
+    return cmp(ax, ay) || cmp((x.title || '').trim(), (y.title || '').trim());
+  });
+}

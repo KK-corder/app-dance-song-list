@@ -7,7 +7,7 @@ import {
   stageLabel, nextStage, MY_VIDEO_THUMB_MAX,
   joinParts, splitParts, knownArtists,
   practicedLabel, tagList, hasAllTags, applyFill, countFillTargets,
-  kindOf, tagsByKind, artistList, ARTIST_PREFIX, NO_TAG, shortParts,
+  kindOf, tagsByKind, artistList, ARTIST_PREFIX, NO_TAG, shortParts, sortByArtist,
 } from '../js/model.js';
 import { createStore } from '../js/storage.js';
 import { demoSongs } from '../js/demo.js';
@@ -298,6 +298,11 @@ test('やるパートは選択肢の順に並び、選択肢にない前の文�
   assert.deepEqual(old.marks, { intro: 3, chorus1: 40, bridge: 90 });
   assert.deepEqual(splitParts('dance break・last chorus'), ['dance break', 'last chorus']);
   assert.equal(shortParts('intro・1A・chorus1・chorus2・bridge・dance break・last chorus・outro'), 'In・1A・C1・C2・Br・DB・LC・Out');
+  const sorted = sortByArtist([
+    { title: 'Zeta', artist: 'riize' }, { title: 'b', artist: '' }, { title: 'Alpha', artist: 'RIIZE' },
+    { title: 'Song', artist: 'aespa' }, { title: 'a', artist: '' }, { title: 'X', artist: 'NCT 127' },
+  ]);
+  assert.deepEqual(sorted.map((s) => s.title), ['Song', 'X', 'Alpha', 'Zeta', 'a', 'b'], 'アーティスト順（大小文字は同じ）→ 曲名順、アーティストなしは最後');
   assert.equal(joinParts('サビだけ・1A'), '1A・サビだけ');
   assert.deepEqual(splitParts('1A・ chorus1、1A'), ['1A', 'chorus1']);
   assert.equal(normalizeSong({ title: 't', parts: 'chorus1・1A' }).parts, '1A・chorus1');

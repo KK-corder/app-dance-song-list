@@ -124,7 +124,7 @@ test('デモ: 左スワイプ「次の段階へ」で移り、再読み込みし
   // 再読み込み
   await boot({ storage });
   clickStage('posted');
-  assert.equal(rowTitles()[rowTitles().length - 1], title);
+  assert.ok(rowTitles().includes(title));
   // 右スワイプで戻す
   const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === title);
   swipe(row, 120);
@@ -141,21 +141,12 @@ test('デモ: 左スワイプ「次の段階へ」で移り、再読み込みし
   c0.dispatchEvent(new FakeEvent('pointerup', { clientX: 108, clientY: 60, pointerId: 2 }));
   assert.ok(!r0.classList.contains('is-open'));
 
-  // 編集 → ≡ を掴んで下へ 2 行ぶん
-  clickStage('want');
-  const before = rowTitles();
-  $('#edit-button').click();
-  assert.equal($('#edit-button').textContent, '完了');
-  const handle = $$('.swipe')[0].querySelector('.handle');
-  handle.dispatchEvent(new FakeEvent('pointerdown', { clientX: 350, clientY: 20, pointerId: 3 }));
-  handle.dispatchEvent(new FakeEvent('pointermove', { clientX: 350, clientY: 20 + 54 * 2, pointerId: 3 }));
-  handle.dispatchEvent(new FakeEvent('pointerup', { clientX: 350, clientY: 20 + 54 * 2, pointerId: 3 }));
-  const after = rowTitles();
-  assert.deepEqual(after, [before[1], before[2], before[0]]);
-  $('#edit-button').click();
-  await boot({ storage });
-  clickStage('want');
-  assert.deepEqual(rowTitles(), after);
+  // 12/8: 並びはアーティストのアルファベット順（同じアーティストの中は曲名の順）。手で並べ替える「編集」は出さない
+  assert.equal($('#edit-button').hidden, true);
+  clickStage('next');
+  const songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.filter((s) => s.stage === 'next');
+  const expected = [...songs].sort((a, b) => a.artist.localeCompare(b.artist, 'en', { sensitivity: 'base' }) || a.title.localeCompare(b.title, 'en')).map((s) => s.title);
+  assert.deepEqual(rowTitles(), expected);
 });
 
 test('デモ: 曲を足すと作り物の検索で 1 本目が付き、ほかの動画・URL で差し替えられる。曲名の <img onerror> は文字のまま', async () => {
@@ -190,8 +181,8 @@ test('デモ: 曲を足すと作り物の検索で 1 本目が付き、ほかの
   await wait(5);
   const songSheet = topSheet();
   assert.equal(songSheet.querySelector('.nav-title').textContent, evil);
-  const other = songSheet.querySelectorAll('.cell-btn').find((b) => b.textContent.startsWith('ほかの動画にする'));
-  assert.equal(other.textContent, 'ほかの動画にする（候補 3 本）');
+  const other = songSheet.querySelectorAll('.swap').find((b) => b.getAttribute('aria-label').startsWith('ほかの動画にする'));
+  assert.equal(other.getAttribute('aria-label'), 'ほかの動画にする（候補 3 本）');
   other.click();
   const cands = topSheet().querySelectorAll('.cand');
   assert.equal(cands.length, 3);
@@ -202,7 +193,7 @@ test('デモ: 曲を足すと作り物の検索で 1 本目が付き、ほかの
 
   // URL 3 形式で差し替え
   for (const [url, id] of [['https://www.youtube.com/watch?v=AbCdEfGhIj1', 'AbCdEfGhIj1'], ['https://youtu.be/AbCdEfGhIj2', 'AbCdEfGhIj2'], ['https://youtube.com/shorts/AbCdEfGhIj3', 'AbCdEfGhIj3']]) {
-    songSheet.querySelectorAll('.cell-btn').find((b) => b.textContent.startsWith('ほかの動画にする')).click();
+    songSheet.querySelectorAll('.swap').find((b) => b.getAttribute('aria-label').startsWith('ほかの動画にする')).click();
     const cs = topSheet();
     const urlInput = cs.querySelectorAll('.field-input')[0];
     urlInput.value = url;
@@ -551,7 +542,7 @@ test('動画: 左右の端を 2 回タップで 5 秒戻す・送る（続ける
   assert.equal(player.isPlaying(), true, '1 回タップで再生');
   // YouTube のアプリで、今の位置から開く（押したら、こちらは止める）
   player.seekTo(42);
-  const link = sheet.querySelectorAll('a').find((a) => a.textContent === 'YouTube のアプリで開く');
+  const link = sheet.querySelectorAll('a').find((a) => a.getAttribute('aria-label') === 'YouTube のアプリで開く');
   assert.ok(link);
   link.dispatchEvent(new FakeEvent('click', {}));
   assert.match(link.getAttribute('href'), /^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]+&t=42s$/);
@@ -580,7 +571,7 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   assert.equal(panel().length, 0, 'もう一度押すと閉じる');
   const all = rowTitles().length;
   pick('group', 'girls');
-  assert.deepEqual(rowTitles(), ['Lemon Soda Skies', 'Paper Planes Again']);
+  assert.deepEqual(rowTitles(), ['Paper Planes Again', 'Lemon Soda Skies']);
   assert.equal(Number($$('#stage-seg .seg-count')[0].textContent), 1, '段階の数も絞った数');
   assert.match(kindBtn('group').textContent, /^Group 1/);
   pick('genre', 'hiphop');
@@ -596,18 +587,18 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   await wait(5);
   const tagBtns = () => topSheet().querySelectorAll('.tag-chips .chip').map((c) => c.textContent);
   assert.ok(['hiphop', 'tutting', 'floor', '1st', '5th', 'kofu-fes', 'emozemi'].every((g) => tagBtns().includes(g)), '候補は最初から出る');
-  assert.deepEqual(topSheet().querySelectorAll('.tag-kind-label').map((n) => n.textContent), ['グループ', '世代', 'ジャンル', '思い出', 'そのほか']);
+  assert.deepEqual(topSheet().querySelectorAll('.tag-kind-label').map((n) => n.textContent), ['Group', 'Generation', 'Genre', 'Memory', 'Other']);
   assert.ok(topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'floor').className.includes('k-genre'));
   topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'boys').click();
   const saved = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.title === 'Blue Hour');
   assert.deepEqual(saved.tags, ['boys']);
   await closeAllSheets();
   pick('group', 'boys');
-  assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
+  assert.deepEqual(rowTitles(), ['Blue Hour', 'Midnight Runner', 'Gravity Waltz']);
   // 開き直しても、押していたタグのまま
   await boot({ storage });
   clickStage('next');
-  assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
+  assert.deepEqual(rowTitles(), ['Blue Hour', 'Midnight Runner', 'Gravity Waltz']);
   assert.ok($$('#tag-filter .filter-picked .chip').some((c) => c.textContent === 'boys ×'));
   // 設定でタグの名前をまとめて変える（押しているタグも付いてくる）・消す
   $('#settings-button').click();
@@ -620,7 +611,7 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   let songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;
   assert.equal(songs.filter((s) => s.tags.includes('boys!')).length, 3);
   assert.equal(songs.filter((s) => s.tags.includes('boys')).length, 0);
-  assert.deepEqual(rowTitles(), ['Midnight Runner', 'Blue Hour', 'Gravity Waltz']);
+  assert.deepEqual(rowTitles(), ['Blue Hour', 'Midnight Runner', 'Gravity Waltz']);
   topSheet().querySelectorAll('.tag-row').find((b) => b.textContent.startsWith('mob')).click();
   $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '消す').click();
   songs = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs;

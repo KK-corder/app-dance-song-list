@@ -287,3 +287,12 @@ html.video-full, html.video-full body { overflow: hidden; }
 .row-artist { flex: 0 1 auto; min-width: 0; max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; padding: 1px 8px; border-radius: 10px; color: var(--purple); background: color-mix(in srgb, var(--purple) 14%, transparent); }
 /* アーティストの選択肢は 3 行まで、それ以上はスクロール */
 .artist-chips { max-height: 132px; overflow-y: auto; }
+
+/* 動画の真下の 1 行: 元の動画の名前と 2 つのアイコン */
+.video-line { display: flex; align-items: center; gap: 6px; margin: 2px 16px 4px; min-height: 44px; }
+.video-line[hidden] { display: none; }
+.video-line-text { flex: 1; min-width: 0; font-size: 13px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vl-channel::before { content: ' · '; }
+.vl-icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 22px; color: var(--blue); font-size: 22px; text-decoration: none; }
+.vl-icon:active { background: var(--fill); }
+.yt-mark { display: grid; place-items: center; width: 30px; height: 21px; border-radius: 6px; background: #FF0000; color: #fff; font-size: 11px; }
