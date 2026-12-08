@@ -12,7 +12,8 @@
 - [ ] （Codex が空いたら・任意）Codex の点検もかける（`codex-run.sh xreview`）
 - [x] ~~（本人・家で 10 分）YouTube の API キーを作る: [`docs/youtube-api-key.md`](docs/youtube-api-key.md)。課金は有効にしない~~ → 2026-12-08 本人が作った
 - [x] ~~段階を 3 つに・撮った動画の 1 コマを貼る~~ → 2026-12-08 Claude が実装・点検（テスト 81 件・Chrome 11 項目）`78f2fdd`。[ブリーフ](docs/briefs/20261208-01-three-stages-and-my-video.md)
-- [ ] （本人）iPhone で https://kk-corder.github.io/app-dance-song-list/ を開いて「ホーム画面に追加」→ 設定にキーを貼る → 曲を 1 曲足して振り動画が付くか・写真の動画から 1 コマが貼れるかを見る
+- [x] ~~（本人）iPhone で https://kk-corder.github.io/app-dance-song-list/ を開いて「ホーム画面に追加」→ 設定にキーを貼る → 曲を 1 曲足して振り動画が付くか・写真の動画から 1 コマが貼れるかを見る~~ → 2026-12-08 本人「一瞬で動画が差し込まれた」。直したい所 8 つを [ブリーフ 02](docs/briefs/20261208-02-easy-input-and-practice-view.md) にして Claude が実装・公開 `7b90f73`
+- [ ] （本人）iPhone でアプリを開き直して確かめる: 5 秒送りの連打でページが拡大しない・ピンチの手触り・YouTube の操作パネルが出ない・0.85 などの細かい速さが効くか・広告が出るか
 
 ## 🟡 そのあと
 
