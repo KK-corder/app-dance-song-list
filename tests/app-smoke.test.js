@@ -498,10 +498,11 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   fields[0].value = '選ぶだけの曲';
   fields[0].dispatchEvent(new FakeEvent('input'));
   const artistChips = sheet.querySelectorAll('.artist-chips .chip');
-  assert.ok(artistChips.length >= 1 && artistChips.length <= 8);
+  assert.equal(artistChips.length, 12, '前に入れたアーティストは全部出る');
   const name = artistChips[0].textContent;
   artistChips[0].click();
   assert.equal(fields[1].value, name);
+  assert.equal(sheet.querySelectorAll('.artist-chips .chip')[0].getAttribute('aria-pressed'), 'true');
   const partChips = () => sheet.querySelectorAll('.parts-picker .chip');
   assert.deepEqual(partChips().map((c) => c.textContent), ['intro', '1A', '1B', 'chorus1', '2A', '2B', 'chorus2', 'bridge', 'dance break', 'last chorus', 'outro']);
   partChips().find((c) => c.textContent === 'chorus1').click();
@@ -671,4 +672,41 @@ test('取り込んだ要らないタグ（Choreo・mobHP・スタジオ・エモ
   await boot({ search: '', storage });
   songs = JSON.parse(storage.getItem(STORAGE_KEY)).songs;
   assert.deepEqual(songs[1].tags, ['Choreo']);
+});
+
+test('曲の画面: アーティストを押して入れる・外す。撮った動画は写真から選んでアプリの中で再生でき、保存はしない', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', artist: 'RIIZE', stage: 'next' },
+    { id: 'b', title: 'B', stage: 'next', myVideo: { thumb: 'data:image/jpeg;base64,AAAA', duration: 30, name: 'IMG_0001.MOV', addedAt: '2026-12-08T10:00:00.000Z' } },
+  ] }));
+  await boot({ search: '', storage });
+  clickStage('next');
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'B').querySelector('.row-content').click();
+  await wait(5);
+  const sheet = topSheet();
+  const chip = () => sheet.querySelectorAll('.artist-chips .chip').find((c) => c.textContent === 'RIIZE');
+  chip().click();
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs.find((s) => s.id === 'b').artist, 'RIIZE');
+  assert.equal(chip().getAttribute('aria-pressed'), 'true');
+  chip().click(); // もう一度押すと外れる
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs.find((s) => s.id === 'b').artist, '');
+  // 再生
+  const before = storage.getItem(STORAGE_KEY);
+  const inputs = sheet.querySelectorAll('input').filter((i) => i.getAttribute('accept') === 'video/*');
+  assert.equal(inputs.length, 2);
+  const play = inputs[1];
+  play.files = [new Blob(['fake'], { type: 'video/mp4' })];
+  play.dispatchEvent(new FakeEvent('change', { target: play }));
+  await wait(5);
+  const player = topSheet();
+  const video = player.querySelector('.my-player');
+  assert.ok(video, 'アプリの中の再生');
+  assert.match(video.getAttribute('src'), /^blob:/);
+  player.querySelectorAll('.seg-item').find((b) => b.dataset.rate === '0.85').click();
+  assert.equal(video.playbackRate, 0.85);
+  player.querySelector('.switch').click();
+  assert.ok(video.classList.contains('mirrored'));
+  await closeAllSheets();
+  assert.equal(storage.getItem(STORAGE_KEY), before, '動画は保存しない');
 });

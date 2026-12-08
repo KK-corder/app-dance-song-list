@@ -469,12 +469,26 @@ function partsPicker(value, onChange) {
   return { el: box, get value() { return joinParts(picked); } };
 }
 
-// 前に入れたアーティストを押して入れる
-function artistChips(input) {
-  const names = knownArtists(state.songs);
+// 前に入れたアーティストを押して入れる（全部・多い順）。押している名前は色が付く。もう一度押すと外す
+function artistChips(input, onPick = () => {}) {
+  const names = knownArtists(state.songs, 200);
   if (!names.length) return null;
-  return el('div', { class: 'chips artist-chips', role: 'group', 'aria-label': '前に入れたアーティスト' },
-    names.map((n) => el('button', { type: 'button', class: 'chip', onclick: () => { input.value = n; } }, n)));
+  const box = el('div', { class: 'chips artist-chips', role: 'group', 'aria-label': '前に入れたアーティスト' });
+  const draw = () => {
+    box.textContent = '';
+    const cur = input.value.trim();
+    for (const n of names) {
+      const on = cur === n;
+      box.append(el('button', {
+        type: 'button', class: `chip k-artist ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
+        onclick: () => { input.value = on ? '' : n; onPick(input.value); draw(); },
+      }, n));
+    }
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('change', draw);
+  draw();
+  return box;
 }
 
 // タグを種類ごとに並べ、押して足す・外す（候補は、まだどの曲にもなくても出す）。＋ でその種類の新しいタグを作る
@@ -520,7 +534,7 @@ function openAdd() {
   const title = el('input', { class: 'field-input', type: 'text', placeholder: '必須', autocomplete: 'off', enterkeyhint: 'next' });
   const artist = el('input', { class: 'field-input', type: 'text', placeholder: '任意', autocomplete: 'off' });
   const stage = stageSelect('want');
-  const tags = el('input', { class: 'field-input', type: 'text', placeholder: 'スタジオ、Choreo', autocomplete: 'off' });
+  const tags = el('input', { class: 'field-input', type: 'text', placeholder: 'girls、hiphop', autocomplete: 'off' });
   const parts = partsPicker('', () => {});
   const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
   const chips = artistChips(artist);
@@ -951,6 +965,8 @@ function openSong(id) {
     });
     const artist = el('input', { class: 'field-input', type: 'text', value: song.artist, placeholder: '任意', autocomplete: 'off' });
     artist.addEventListener('change', () => save({ artist: artist.value }));
+    const pickedArtists = artistChips(artist, (v) => save({ artist: v }));
+    const artistCell = pickedArtists ? el('div', { class: 'cell chips-cell' }, pickedArtists) : null;
     const stage = stageSelect(song.stage);
     stage.addEventListener('change', () => {
       state.songs = setStage(state.songs, id, stage.value);
@@ -958,7 +974,7 @@ function openSong(id) {
       renderList();
       renderDetails();
     });
-    const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'スタジオ、Choreo', autocomplete: 'off' });
+    const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'girls、hiphop', autocomplete: 'off' });
     tags.addEventListener('change', () => save({ tags: parseTags(tags.value) }));
     const parts = partsPicker(song.parts, (v) => { save({ parts: v }); renderMarks(); });
     const note = el('textarea', { class: 'field-input note', rows: '3', placeholder: 'メモ' });
@@ -967,7 +983,7 @@ function openSong(id) {
 
     const groups = [
       el('div', { class: 'sec', text: '詳細' }),
-      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
+      el('div', { class: 'list' }, fieldCell('曲名', title), fieldCell('アーティスト', artist), artistCell, fieldCell('段階', stage), fieldCell('タグ', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
       el('div', { class: 'sec', text: 'やるパート' }),
       el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
       el('div', { class: 'list' }, el('label', { class: 'cell field' }, note)),
@@ -997,6 +1013,18 @@ function openSong(id) {
       }
     });
     const pick = (label) => el('button', { type: 'button', class: 'cell cell-btn', onclick: () => input.click() }, label);
+    // 再生: そのたびに写真から選んで、このアプリの中で再生する（動画は保存しない）
+    const playInput = el('input', { type: 'file', accept: 'video/*' });
+    playInput.hidden = true;
+    playInput.addEventListener('change', () => {
+      const file = playInput.files && playInput.files[0];
+      playInput.value = '';
+      if (!file) return;
+      openMyVideoPlayer(file, get() ? get().title : '撮った動画');
+      // まだ 1 コマを貼っていなければ、ついでに貼る
+      if (get() && !get().myVideo) frameFromVideo(file).then((myVideo) => { if (get()) { save({ myVideo }); renderList(); renderDetails(); } }).catch(() => {});
+    });
+    const playBtn = el('button', { type: 'button', class: 'cell cell-btn', onclick: () => playInput.click() }, '▶︎ 写真から選んで再生する');
     const out = [el('div', { class: 'sec', text: '撮った動画' })];
     if (song.myVideo) {
       const v = song.myVideo;
@@ -1006,19 +1034,47 @@ function openSong(id) {
         el('div', { class: 'cell my-video' },
           el('img', { class: 'my-video-thumb', alt: '撮った動画の 1 コマ', src: v.thumb }),
           el('div', { class: 'texts' }, el('div', { class: 't1', text: info || '撮った動画' }), v.name ? el('div', { class: 't2', text: v.name }) : null)),
-        pick('選び直す'),
+        playBtn,
+        pick('1 コマを選び直す'),
         el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => { save({ myVideo: null }); renderList(); renderDetails(); } }, '外す')),
-      el('p', { class: 'footnote', text: '動画そのものは写真アプリに残ります。ここには 1 コマの絵だけを保存します' }));
+      el('p', { class: 'footnote', text: `動画そのものは写真アプリに残ります。ここには 1 コマの絵だけを保存します。再生するときは、そのたびに写真から選びます${v.name ? `（ファイル名 ${v.name}）` : ''}` }));
     } else {
-      out.push(el('div', { class: 'list' }, pick('写真から選ぶ')),
+      out.push(el('div', { class: 'list' }, pick('写真から選ぶ（1 コマを貼る）'), playBtn),
         el('p', { class: 'footnote', text: '撮った動画を選ぶと、1 コマを切り出して曲に貼ります。動画そのものは保存しません' }));
     }
-    out.push(input);
+    out.push(input, playInput);
     return out;
   }
 
   mountVideo();
   renderDetails();
+}
+
+// 自分の動画をアプリの中で再生する（保存しない。閉じたら手放す）。細かい速さ・左右反転・5 秒戻す・送る
+const MY_RATES = [0.5, 0.75, 0.85, 0.9, 1, 1.25];
+function openMyVideoPlayer(file, title) {
+  const url = URL.createObjectURL(file);
+  const video = el('video', { class: 'my-player', src: url, playsinline: true, controls: true, preload: 'metadata' });
+  video.setAttribute('webkit-playsinline', '');
+  const rateBtns = MY_RATES.map((r) => el('button', {
+    type: 'button', class: `seg-item ${r === 1 ? 'on' : ''}`, 'data-rate': String(r),
+    onclick: () => { video.playbackRate = r; rateBtns.forEach((b) => b.classList.toggle('on', b.dataset.rate === String(r))); },
+  }, el('span', { class: 'seg-label', text: String(r) })));
+  const mirror = el('button', {
+    type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '左右反転（鏡）',
+    onclick: () => { const on = mirror.getAttribute('aria-checked') !== 'true'; mirror.setAttribute('aria-checked', String(on)); video.classList.toggle('mirrored', on); },
+  });
+  const skip = (d) => { video.currentTime = Math.max(0, Math.min((video.duration || 0), video.currentTime + d)); };
+  const body = el('div', {},
+    el('div', { class: 'my-player-box' }, video),
+    el('div', { class: 'ctrls' },
+      el('button', { type: 'button', class: 'skip', 'aria-label': '5 秒戻す', onclick: () => skip(-5) }, el('i', { text: '↺' }), '5秒'),
+      el('button', { type: 'button', class: 'skip', 'aria-label': '5 秒送る', onclick: () => skip(5) }, el('i', { text: '↻' }), '5秒')),
+    el('div', { class: 'sec', text: '速さ' }),
+    el('div', { class: 'seg rates', role: 'group', 'aria-label': '速さ' }, rateBtns),
+    el('div', { class: 'list' }, el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirror)),
+    el('p', { class: 'footnote', text: 'この動画はアプリに保存していません。閉じると手放します' }));
+  const sheet = openSheet({ title, left: { label: '閉じる', onClick: () => sheet.close() }, body, onClose: () => { try { video.pause(); } catch { /* なくてよい */ } URL.revokeObjectURL(url); } });
 }
 
 function openCandidates(id, onChosen) {

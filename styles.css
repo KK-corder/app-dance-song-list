@@ -268,3 +268,8 @@ html.video-full, html.video-full body { overflow: hidden; }
 .tag-kind + .tag-kind { margin-top: 10px; }
 .tag-kind-label { font-size: 13px; color: var(--label2); margin-bottom: 6px; }
 .tag-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--k); flex: none; margin-right: 10px; align-self: center; }
+
+/* 自分の動画をアプリの中で再生 */
+.my-player-box { margin: 8px 16px; border-radius: 12px; overflow: hidden; background: #000; }
+.my-player { display: block; width: 100%; max-height: 60vh; background: #000; }
+.my-player.mirrored { transform: scaleX(-1); }
