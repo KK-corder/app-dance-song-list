@@ -516,3 +516,37 @@ test('デモ: 曲を足す画面で、前に入れたアーティストを押し
   assert.equal(saved.parts, '1A・コーラス1'); // 選択肢の順に並ぶ
   await closeAllSheets();
 });
+
+test('動画: 左右の端を 2 回タップで 5 秒戻す・送る（続けると、そのたびに）。1 回は少し待って再生。動画は上に残る', async () => {
+  await boot();
+  clickStage('next');
+  const row = $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'Paper Planes Again');
+  row.querySelector('.row-content').click();
+  await wait(5);
+  const sheet = topSheet();
+  const { player } = globalThis.__danceDemo;
+  assert.ok(sheet.querySelector('.video-stick').classList.contains('stuck'));
+  const pad = sheet.querySelector('.video-touch');
+  pad.clientWidth = 300;
+  let id = 10;
+  const tapAt = (x) => {
+    id += 1;
+    pad.dispatchEvent(new FakeEvent('pointerdown', { clientX: x, clientY: 50, pointerId: id }));
+    pad.dispatchEvent(new FakeEvent('pointerup', { clientX: x, clientY: 50, pointerId: id }));
+  };
+  player.seekTo(30);
+  tapAt(280); tapAt(280);
+  assert.equal(Math.round(player.getCurrentTime()), 35);
+  tapAt(280); // 続けてもう 1 回
+  assert.equal(Math.round(player.getCurrentTime()), 40);
+  await wait(700);
+  tapAt(20); tapAt(20);
+  assert.equal(Math.round(player.getCurrentTime()), 35);
+  assert.equal(player.isPlaying(), false, '2 回タップでは再生しない');
+  await wait(700);
+  tapAt(150);
+  assert.equal(player.isPlaying(), false, 'すぐには再生しない');
+  await wait(350);
+  assert.equal(player.isPlaying(), true, '1 回タップで再生');
+  await closeAllSheets();
+});

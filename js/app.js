@@ -16,6 +16,7 @@ import { frameFromVideo } from './myvideo.js';
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === '1';
+const TAP_WAIT = 280; // 動画の 1 回タップと 2 回タップを分ける待ち時間（ミリ秒）
 const NO_STORAGE = params.get('nostorage') === '1'; // 「保存できない」ときの画面を確かめる用
 
 const storage = NO_STORAGE ? brokenStorage : safeLocalStorage(window);
@@ -492,7 +493,8 @@ function openSong(id) {
   const controls = el('div', { class: 'player-ctrls' });
   const videoCells = el('div', { class: 'list' });
   const details = el('div', {});
-  const body = el('div', {}, videoBox, controls, videoCells, details,
+  const videoStick = el('div', { class: 'video-stick' }, videoBox);
+  const body = el('div', {}, videoStick, controls, videoCells, details,
     el('div', { class: 'list' }, el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => confirmDelete(get(), () => sheet.close()) }, '曲を削除')));
 
   const sheet = openSheet({
@@ -511,7 +513,8 @@ function openSong(id) {
   }
   openSongViews.set(id, refreshView);
 
-  // 動画の上の受け皿: タップで再生・一時停止、ピンチで 1〜3 倍、拡大中は 1 本指で動かす、2 回タップで元に戻す。
+  // 動画の上の受け皿: タップで再生・一時停止、ピンチで 1〜3 倍、拡大中は 1 本指で動かす、
+  // 左右の端を 2 回タップで 5 秒戻す・送る、真ん中を 2 回タップで拡大を戻す。
   // 受け皿が YouTube のプレーヤーへのタッチを止めるので、YouTube の操作パネルは出ない
   function videoTouch(frame) {
     const pad = el('div', { class: 'video-touch', 'aria-label': '動画（タップで再生・一時停止、ピンチで拡大）' });
@@ -550,14 +553,41 @@ function openSong(id) {
       if (pts.size < 2) pinch = null;
       if (pts.size === 0 && down && e.type === 'pointerup') {
         const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-        if (moved < 10 && Date.now() - down.t < 350) {
-          const now = Date.now();
-          if (now - lastTap < 320) { z = 1; tx = 0; ty = 0; applyZoom(); lastTap = 0; } else lastTap = now;
-          if (practice) { practice.togglePlay(); update(); }
-        }
+        if (moved < 10 && Date.now() - down.t < 350) tap(e.clientX);
       }
       if (pts.size === 0) { down = null; pan = null; }
     };
+    // 1 回のタップは少し待ってから再生・一時停止にする（2 回目が来たら、そちらを採る）。
+    // 左 3 分の 1 を 2 回タップで 5 秒戻す・右 3 分の 1 で 5 秒送る（続けてタップすると、そのたびに 5 秒）・真ん中は拡大を戻す
+    let pending = null, streak = null;
+    const side = (x) => {
+      const r = typeof pad.getBoundingClientRect === 'function' ? pad.getBoundingClientRect() : null;
+      const left = r ? r.left : 0, w = (r && r.width) || pad.clientWidth || 1;
+      const f = (x - left) / w;
+      return f < 1 / 3 ? 'back' : f > 2 / 3 ? 'forward' : 'center';
+    };
+    const flash = (where) => {
+      const tip = el('div', { class: `skip-flash ${where}`, text: where === 'back' ? '↺ 5秒' : '5秒 ↻' });
+      pad.append(tip);
+      setTimeout(() => tip.remove(), 500);
+    };
+    const skip = (where) => {
+      if (!practice) return;
+      if (where === 'back') practice.back(); else practice.forward();
+      update(); flash(where);
+    };
+    function tap(x) {
+      const now = Date.now();
+      const where = side(x);
+      if (streak && streak.where === where && now - streak.t < 600) { streak.t = now; skip(where); return; }
+      streak = null;
+      if (pending && now - pending.t < TAP_WAIT) {
+        clearTimeout(pending.timer); pending = null;
+        if (where === 'center') { z = 1; tx = 0; ty = 0; applyZoom(); return; }
+        streak = { where, t: now }; skip(where); return;
+      }
+      pending = { t: now, timer: setTimeout(() => { pending = null; if (practice && pad.isConnected) { practice.togglePlay(); update(); } }, TAP_WAIT) };
+    }
     pad.addEventListener('pointerup', up);
     pad.addEventListener('pointercancel', up);
     applyZoom();
@@ -681,11 +711,13 @@ function openSong(id) {
     if (!song) return;
     if (!song.video) {
       videoBox.classList.add('is-empty');
+      videoStick.classList.remove('stuck');
       videoBox.append(emptyVideo());
       controls.hidden = true;
       return;
     }
     videoBox.classList.remove('is-empty');
+    videoStick.classList.add('stuck');
     const frame = el('div', { class: 'video-frame' });
     videoBox.append(frame);
     if (DEMO) {
