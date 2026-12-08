@@ -301,3 +301,21 @@ html.video-full, html.video-full body { overflow: hidden; }
 /* 段階（wish・next・done）は下へスクロールしても上に残す */
 .stage-stick { position: sticky; top: var(--safe-t); z-index: 10; background: var(--bg); padding: 0 0 6px; box-shadow: 0 calc(-1 * var(--safe-t)) 0 var(--bg); }
 .stage-stick .seg { margin-bottom: 0; }
+
+/* 一覧の行: アーティストを左、曲名をその右（同じアーティストが続くと揃う） */
+.t1-row .row-artist { order: 0; max-width: 42%; }
+.t1-row .t1 { order: 1; }
+/* シート: つまみ・見出しを下へ引いて閉じる */
+.grab { padding: 0; position: relative; }
+.grab::after { content: ''; position: absolute; left: -40px; right: -40px; top: -10px; bottom: -10px; }
+.grab, .sheet-nav { touch-action: none; }
+/* 段階の切り替え: 白い札が滑る・一覧が横から入る */
+.seg.stages { position: relative; }
+.seg.stages .seg-item { position: relative; z-index: 1; background: transparent; box-shadow: none; transition: font-weight .2s; }
+.seg-ind { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3); border-radius: 7px; background: var(--cell); box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-color-scheme: dark) { .seg-ind { background: #636366; } }
+.slide-r { animation: slide-r .3s cubic-bezier(.2,.8,.2,1); }
+.slide-l { animation: slide-l .3s cubic-bezier(.2,.8,.2,1); }
+@keyframes slide-r { from { opacity: .2; transform: translateX(40px); } to { opacity: 1; transform: none; } }
+@keyframes slide-l { from { opacity: .2; transform: translateX(-40px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .seg-ind { transition: none; } .slide-r, .slide-l { animation: none; } }

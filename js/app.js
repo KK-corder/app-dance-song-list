@@ -132,6 +132,34 @@ function openSheet({ title, left, right, body, onClose, className = '' }) {
     el('div', { class: 'sheet-body' }, body));
   const wrap = el('div', { class: 'sheet-wrap' }, el('div', { class: 'backdrop', onclick: () => api.close() }), sheet);
   layer().append(wrap);
+  // 上のつまみ・見出しの所を下へ引くと閉じる（ボタンの上から始めたときは引かない）
+  {
+    let drag = null;
+    const zones = [sheet.querySelector('.grab'), sheet.querySelector('.sheet-nav')].filter(Boolean);
+    const setY = (y) => { if (sheet.style) { sheet.style.transition = y ? 'none' : ''; sheet.style.transform = y ? `translateY(${y}px)` : ''; } };
+    for (const z of zones) {
+      z.addEventListener('pointerdown', (e) => {
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return;
+        drag = { y: e.clientY, t: Date.now(), dy: 0, id: e.pointerId };
+        try { z.setPointerCapture(e.pointerId); } catch { /* なくても動く */ }
+      });
+      z.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        drag.dy = Math.max(0, e.clientY - drag.y);
+        setY(drag.dy);
+      });
+      const end = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const { dy, t } = drag;
+        drag = null;
+        const fast = dy > 30 && dy / Math.max(1, Date.now() - t) > 0.6;
+        setY(0);
+        if (dy > 110 || fast) api.close();
+      };
+      z.addEventListener('pointerup', end);
+      z.addEventListener('pointercancel', end);
+    }
+  }
   document.documentElement.classList.add('sheet-open');
   requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
   let closed = false;
@@ -236,8 +264,8 @@ function rowEl(song, rows) {
   const content = el('div', { class: 'cell row-content', role: 'button', tabindex: '0', 'aria-label': song.title },
     thumbEl(song.video),
     el('div', { class: 'texts' },
-      el('div', { class: 't1-row' }, el('div', { class: 't1', text: song.title }),
-        song.artist ? el('span', { class: 'row-artist', text: song.artist }) : null),
+      el('div', { class: 't1-row' }, song.artist ? el('span', { class: 'row-artist', text: song.artist }) : null,
+        el('div', { class: 't1', text: song.title })),
       rowNote(song) ? el('div', { class: 't2', text: rowNote(song) }) : null),
     state.editing ? handle : el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
   wrap.append(leftActs, rightActs, content);
@@ -412,12 +440,18 @@ function renderTagFilter() {
   }
 }
 
+let lastStage = '';
 function renderList() {
   renderTagFilter();
   const pool = state.songs.filter((s) => hasAllTags(s, state.tags, state.kinds));
   const counts = countByStage(pool, state.query);
   const seg = document.getElementById('stage-seg');
-  seg.textContent = '';
+  // 選んでいる段階の白い札は 1 つを動かす（切り替えが滑らかに見えるように）
+  seg.querySelectorAll('.seg-item').forEach((n) => n.remove());
+  let ind = seg.querySelector('.seg-ind');
+  if (!ind) { ind = el('span', { class: 'seg-ind', 'aria-hidden': 'true' }); seg.append(ind); }
+  const idx = STAGES.findIndex((s) => s.id === state.stage);
+  if (ind.style && typeof ind.style.setProperty === 'function') ind.style.setProperty('--i', String(idx));
   for (const s of STAGES) {
     seg.append(el('button', {
       type: 'button',
@@ -432,6 +466,16 @@ function renderList() {
   document.getElementById('section-head').textContent = `${stageLabel(state.stage)} · ${rows.length} 曲`;
   const list = document.getElementById('song-list');
   list.textContent = '';
+  // 段階を変えたときは、一覧を横から滑らせて入れる
+  if (lastStage && lastStage !== state.stage) {
+    const from = STAGES.findIndex((s) => s.id === lastStage);
+    for (const n of [list, document.getElementById('empty-note')]) {
+      n.classList.remove('slide-l', 'slide-r');
+      void n.offsetWidth;
+      n.classList.add(idx > from ? 'slide-r' : 'slide-l');
+    }
+  }
+  lastStage = state.stage;
   list.hidden = rows.length === 0;
   rows.forEach((s) => list.append(rowEl(s, rows)));
   const empty = document.getElementById('empty-note');
