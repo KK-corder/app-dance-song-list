@@ -366,6 +366,10 @@ test('タグの種類は書き出しに入り、読み込みで戻る（形の�
   assert.deepEqual(out.tagKinds, { x: 'genre' });
   assert.deepEqual(parseImport(JSON.stringify(out)).tagKinds, { x: 'genre' });
   assert.deepEqual(parseImport(JSON.stringify({ songs: [] })).tagKinds, {});
+  // アーティストのグループ・世代も同じく書き出しに入る（候補にない値は捨てる）
+  const ex = buildExport([], NOW, {}, { RIIZE: { group: 'boys', gen: '5th' }, X: { group: 'nope', gen: '9th' } });
+  assert.deepEqual(ex.artistInfo, { RIIZE: { group: 'boys', gen: '5th' } });
+  assert.deepEqual(parseImport(JSON.stringify(ex)).artistInfo, { RIIZE: { group: 'boys', gen: '5th' } });
 });
 
 test('同じ曲名に足す: アーティストは空のときだけ・タグは足す・ほかは変えない・曲は増えない', () => {

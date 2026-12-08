@@ -320,3 +320,4 @@ html.video-full, html.video-full body { overflow: hidden; }
 @keyframes slide-l { from { opacity: .2; transform: translateX(-40px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .seg-ind { transition: none; } .slide-r, .slide-l { animation: none; } }
 .destructive-text { color: var(--red); }
+.chip.auto { opacity: .75; }

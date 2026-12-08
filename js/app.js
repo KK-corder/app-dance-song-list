@@ -6,6 +6,7 @@ import {
   buildExport, exportFileName, parseImport, applyImport, formatTime,
   tagList, hasAllTags, countFillTargets, applyFill, NO_TAG, renameTag,
   TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags, shortParts, sortByArtist, renameArtist,
+  normalizeArtistInfo, autoTags, withAutoTags,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
@@ -32,7 +33,7 @@ const store = createStore({
   apiKeyKey: DEMO ? 'dance-song-list-demo-youtube-key' : API_KEY_STORAGE_KEY,
 });
 
-const state = { songs: [], stage: 'next', query: '', tags: [], kinds: {}, editing: false, storageOk: true };
+const state = { songs: [], stage: 'next', query: '', tags: [], kinds: {}, artistInfo: {}, editing: false, storageOk: true };
 
 // ページそのものは拡大しない（ボタンの連打・ピンチで画面が大きくならないように）。動画の拡大は動画の上の受け皿でする
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -384,6 +385,7 @@ function rowEl(song, rows) {
 // 押しているタグと、本人が決めたタグの種類は、曲のデータとは別の保存キーに残す（種類は書き出しにも入る）
 const FILTER_KEY = DEMO ? 'dance-song-list-demo-filter' : 'dance-song-list-filter';
 const KINDS_KEY = DEMO ? 'dance-song-list-demo-tag-kinds' : 'dance-song-list-tag-kinds';
+const ARTIST_INFO_KEY = DEMO ? 'dance-song-list-demo-artist-info' : 'dance-song-list-artist-info';
 function readJson(key) {
   try { return JSON.parse(storage && storage.getItem(key)); } catch { return null; }
 }
@@ -404,6 +406,12 @@ function setKinds(kinds) {
   writeJson(KINDS_KEY, state.kinds);
 }
 const kindClass = (t) => `k-${kindOf(t, state.kinds)}`;
+function setArtistInfo(info) {
+  state.artistInfo = normalizeArtistInfo(info);
+  writeJson(ARTIST_INFO_KEY, state.artistInfo);
+}
+// 表示と絞り込みでは、アーティストから決まるグループ・世代のタグも足して見る
+const viewSongs = () => state.songs.map((s) => withAutoTags(s, state.artistInfo));
 
 // 一覧の上: 「すべて」と種類のボタン（Group・Generation・Genre・Artist…）。種類を押すと、その中のタグが下に開く。
 // 同じ種類の中はどれか、種類どうしは全部に当てはまる曲を出す
@@ -411,7 +419,7 @@ let openKind = '';
 function renderTagFilter() {
   const box = document.getElementById('tag-filter');
   if (!box) return;
-  const tags = tagList(state.songs, state.kinds);
+  const tags = tagList(viewSongs(), state.kinds);
   const artists = artistList(state.songs).map((a) => ARTIST_PREFIX + a);
   const keys = [...tags, ...artists];
   state.tags = state.tags.filter((t) => keys.includes(t));
@@ -448,7 +456,7 @@ function renderTagFilter() {
 let lastStage = '';
 function renderList() {
   renderTagFilter();
-  const pool = state.songs.filter((s) => hasAllTags(s, state.tags, state.kinds));
+  const pool = viewSongs().filter((s) => hasAllTags(s, state.tags, state.kinds));
   const counts = countByStage(pool, state.query);
   const seg = document.getElementById('stage-seg');
   // 選んでいる段階の白い札は 1 つを動かす（切り替えが滑らかに見えるように）
@@ -467,7 +475,7 @@ function renderList() {
     }, el('span', { class: 'seg-label', text: s.label }), el('span', { class: 'seg-count', text: String(counts[s.id]) })));
   }
 
-  const rows = sortByArtist(songsInStage(state.songs, state.stage).filter((s) => matchesQuery(s, state.query) && hasAllTags(s, state.tags, state.kinds)));
+  const rows = sortByArtist(songsInStage(state.songs, state.stage).filter((s) => matchesQuery(s, state.query) && hasAllTags(withAutoTags(s, state.artistInfo), state.tags, state.kinds)));
   document.getElementById('section-head').textContent = `${stageLabel(state.stage)} · ${rows.length} 曲`;
   const list = document.getElementById('song-list');
   list.textContent = '';
@@ -550,11 +558,13 @@ function artistChips(input, onPick = () => {}) {
 }
 
 // タグを種類ごとに並べ、押して足す・外す（候補は、まだどの曲にもなくても出す）。＋ でその種類の新しいタグを作る
-function tagChips(input, onChange = () => {}) {
+function tagChips(input, onChange = () => {}, artistInput = null) {
   const box = el('div', { class: 'tag-chips', role: 'group', 'aria-label': 'タグ' });
   function draw() {
     box.textContent = '';
     const cur = parseTags(input.value);
+    // アーティストから決まるタグ（押さなくても付いている。変えるのは設定の Artist）
+    const auto = artistInput ? autoTags(artistInput.value, state.artistInfo) : [];
     const byKind = tagsByKind(state.songs, state.kinds);
     // 欄に打っただけの新しいタグも、その種類の所に出す
     for (const t of cur) { const k = kindOf(t, state.kinds); if (!byKind[k].includes(t)) byKind[k].push(t); }
@@ -566,6 +576,10 @@ function tagChips(input, onChange = () => {}) {
         el('div', { class: 'tag-kind-label', text: k.en }),
         el('div', { class: 'chips' },
           names.map((n) => {
+            if (auto.includes(n) && !cur.includes(n)) {
+              return el('button', { type: 'button', class: `chip k-${k.id} on auto`, 'aria-pressed': 'true', 'aria-label': `${n}（アーティストから自動）`,
+                onclick: () => toast(`${artistInput.value.trim()} は ${n}（⚙ の Artist で変えられます）`) }, `${n} ·auto`);
+            }
             const on = cur.includes(n);
             return el('button', {
               type: 'button', class: `chip k-${k.id} ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
@@ -584,6 +598,7 @@ function tagChips(input, onChange = () => {}) {
     }
   }
   input.addEventListener('input', draw);
+  if (artistInput) { artistInput.addEventListener('input', draw); artistInput.addEventListener('change', draw); box.redraw = draw; }
   draw();
   return box;
 }
@@ -598,7 +613,7 @@ function openAdd() {
   const chips = artistChips(artist);
   const body = el('div', {},
     el('div', { class: 'list' }, fieldCell('Title', title), el('label', { class: 'cell field' }, note), fieldCell('Status', stage)),
-    el('div', { class: 'list' }, fieldCell('Artist', artist), chips ? el('div', { class: 'cell chips-cell' }, chips) : null, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags))),
+    el('div', { class: 'list' }, fieldCell('Artist', artist), chips ? el('div', { class: 'cell chips-cell' }, chips) : null, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, () => {}, artist))),
     el('div', { class: 'sec', text: 'Parts' }),
     el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
     el('p', { class: 'footnote', text: DEMO ? 'デモでは作り物の検索で振り動画を付けます' : 'API キーが設定されていれば、「曲名 アーティスト choreography」で振り動画を探して付けます' }));
@@ -1021,7 +1036,8 @@ function openSong(id) {
     });
     const artist = el('input', { class: 'field-input', type: 'text', value: song.artist, placeholder: '任意', autocomplete: 'off' });
     artist.addEventListener('change', () => save({ artist: artist.value }));
-    const pickedArtists = artistChips(artist, (v) => save({ artist: v }));
+    let tagChipsBox = null;
+    const pickedArtists = artistChips(artist, (v) => { save({ artist: v }); if (tagChipsBox && tagChipsBox.redraw) tagChipsBox.redraw(); });
     const artistCell = pickedArtists ? el('div', { class: 'cell chips-cell' }, pickedArtists) : null;
     const stage = stageSelect(song.stage);
     stage.addEventListener('change', () => {
@@ -1032,6 +1048,7 @@ function openSong(id) {
     });
     const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'girls、hiphop', autocomplete: 'off' });
     tags.addEventListener('change', () => save({ tags: parseTags(tags.value) }));
+    tagChipsBox = tagChips(tags, (v) => save({ tags: v }), artist);
     const parts = partsPicker(song.parts, (v) => { save({ parts: v }); renderMarks(); });
     const note = el('textarea', { class: 'field-input note', rows: '2', placeholder: 'Comment' });
     note.value = song.note;
@@ -1040,7 +1057,7 @@ function openSong(id) {
     const groups = [
       el('div', { class: 'sec', text: 'Details' }),
       el('div', { class: 'list' }, fieldCell('Title', title), el('label', { class: 'cell field' }, note), fieldCell('Status', stage)),
-      el('div', { class: 'list' }, fieldCell('Artist', artist), artistCell, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChips(tags, (v) => save({ tags: v })))),
+      el('div', { class: 'list' }, fieldCell('Artist', artist), artistCell, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChipsBox)),
       el('div', { class: 'sec', text: 'Parts' }),
       el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
     ];
@@ -1215,7 +1232,7 @@ function openCandidates(id, onChosen) {
 // ---------- 設定・書き出し・読み込み ----------
 
 async function exportData() {
-  const textValue = JSON.stringify(buildExport(state.songs, undefined, state.kinds), null, 2);
+  const textValue = JSON.stringify(buildExport(state.songs, undefined, state.kinds, state.artistInfo), null, 2);
   const name = exportFileName();
   try {
     const file = typeof File === 'function' ? new File([textValue], name, { type: 'application/json' }) : null;
@@ -1254,7 +1271,7 @@ async function importFile(file) {
     ],
   });
   // 読み込んだファイルのタグの種類を足す（この端末で決めた種類を優先）
-  const mergeKinds = () => setKinds({ ...r.tagKinds, ...state.kinds });
+  const mergeKinds = () => { setKinds({ ...r.tagKinds, ...state.kinds }); setArtistInfo({ ...r.artistInfo, ...state.artistInfo }); };
   function doFill() {
     mergeKinds();
     const before = state.songs;
@@ -1354,14 +1371,35 @@ function artistSettings(render) {
     const r = renameArtist(state.songs, from, to);
     state.songs = r.songs;
     if (!persist() && store.lastSaveError() === 'quota') { state.songs = before; toast(QUOTA_MESSAGE); return; }
+    if (state.artistInfo[from]) {
+      const info = { ...state.artistInfo };
+      if (to && !info[to]) info[to] = info[from];
+      delete info[from];
+      setArtistInfo(info);
+    }
     const key = ARTIST_PREFIX + from;
     if (state.tags.includes(key)) setTagFilter(state.tags.map((t) => (t === key ? (to ? ARTIST_PREFIX + to : '') : t)).filter(Boolean));
     renderList(); render(); toast(done(r.changed));
   };
+  const infoText = (a) => { const i = state.artistInfo[a]; return i ? [i.group, i.gen].filter(Boolean).join(' · ') : ''; };
+  const setInfo = (a, patch) => {
+    const cur = state.artistInfo[a] || { group: '', gen: '' };
+    setArtistInfo({ ...state.artistInfo, [a]: { ...cur, ...patch } });
+    renderList(); render();
+  };
+  const pickGen = (a) => openAlert({
+    title: `${a} の世代`, message: '',
+    buttons: [...PRESET_TAGS.gen.map((g) => ({ label: g, onClick: () => setInfo(a, { gen: g }) })), { label: 'なし', onClick: () => setInfo(a, { gen: '' }) }, { label: 'やめる', style: 'cancel' }],
+  });
+  const pickGroup = (a) => openAlert({
+    title: `${a} は`, message: '決めると、この人の曲に自動でタグが付きます',
+    buttons: [...PRESET_TAGS.group.map((g) => ({ label: g, onClick: () => { setInfo(a, { group: g }); pickGen(a); } })), { label: 'なし', onClick: () => { setInfo(a, { group: '' }); pickGen(a); } }, { label: 'やめる', style: 'cancel' }],
+  });
   const act = (a) => openAlert({
     title: `アーティスト「${a}」（${count(a)} 曲）`,
-    message: '全部の曲でまとめて変えます',
+    message: infoText(a) ? `今は ${infoText(a)}` : 'グループ・世代はまだ決めていません',
     buttons: [
+      { label: 'グループ・世代を決める', onClick: () => pickGroup(a) },
       { label: '名前を変える', onClick: () => {
         const to = (window.prompt(`「${a}」の新しい名前`, a) || '').trim();
         if (!to || to === a) return;
@@ -1375,8 +1413,8 @@ function artistSettings(render) {
     el('div', { class: 'sec', text: 'Artist' }),
     el('div', { class: 'list artist-settings' }, names.map((a) => el('button', { type: 'button', class: 'cell cell-btn tag-row artist-row', onclick: () => act(a) },
       el('span', { class: 'tag-dot k-artist', 'aria-hidden': 'true' }),
-      el('span', { text: a }), el('span', { class: 'val', text: `${count(a)} 曲` })))),
-    el('p', { class: 'footnote', text: '押すと、全部の曲でまとめて名前を変えたり消したりできます。同じ名前にすると 1 つにまとまります' }),
+      el('span', { text: a }), el('span', { class: 'val', text: `${infoText(a) ? `${infoText(a)} · ` : ''}${count(a)} 曲` })))),
+    el('p', { class: 'footnote', text: '押すと、グループ（girls・boys）と世代を決められます。決めると、その人の曲に自動でタグが付きます。名前を変える・消すもここから' }),
   ];
 }
 
@@ -1478,6 +1516,7 @@ function init() {
   }
   videos.ready.then(() => { openSongViews.forEach((refresh) => refresh()); });
   state.kinds = normalizeTagKinds(readJson(KINDS_KEY));
+  state.artistInfo = normalizeArtistInfo(readJson(ARTIST_INFO_KEY));
   state.tags = loadTagFilter();
   if (DEMO) document.getElementById('demo-badge').hidden = false;
 

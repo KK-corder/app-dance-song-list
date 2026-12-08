@@ -802,3 +802,46 @@ test('撮った動画: アプリを閉じるまでは選び直さずに再生。
     delete globalThis.__danceVideoAdapter;
   }
 });
+
+test('アーティストのグループ・世代を設定で決めると、その人の曲に自動でタグが付き、絞り込める', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', artist: 'RIIZE', stage: 'next', tags: ['hiphop'] },
+    { id: 'b', title: 'B', artist: 'RIIZE', stage: 'next' },
+    { id: 'c', title: 'C', artist: 'aespa', stage: 'next' },
+  ] }));
+  await boot({ search: '', storage });
+  $('#settings-button').click();
+  await wait(5);
+  topSheet().querySelectorAll('.artist-row').find((b) => b.textContent.startsWith('RIIZE')).click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === 'グループ・世代を決める').click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === 'boys').click();
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '5th').click();
+  assert.ok(topSheet().querySelectorAll('.artist-row').find((b) => b.textContent.startsWith('RIIZE')).textContent.includes('boys · 5th'));
+  await closeAllSheets();
+  // 曲のタグには書き込まない（表示と絞り込みで足す）
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.map((s) => s.tags || []), [['hiphop'], [], []]);
+  clickStage('next');
+  const kindBtn = (k) => $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === k);
+  kindBtn('group').click();
+  $$('#tag-filter .filter-panel .chip').find((c) => c.textContent === 'boys').click();
+  assert.deepEqual(rowTitles(), ['A', 'B']);
+  kindBtn('gen').click();
+  assert.deepEqual($$('#tag-filter .filter-panel .chip').map((c) => c.textContent), ['5th']);
+  $$('#tag-filter .kind-btn')[0];
+  $$('#tag-filter .chip').find((c) => c.textContent === 'すべて').click();
+  // 曲の画面では、自動のタグは「auto」と出て、押しても外れない
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'B').querySelector('.row-content').click();
+  await wait(5);
+  const autoChip = topSheet().querySelectorAll('.tag-chips .chip').find((c) => c.textContent === 'boys ·auto');
+  assert.ok(autoChip);
+  autoChip.click();
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.find((s) => s.id === 'b').tags || [], []);
+  assert.match($('#toast').textContent, /⚙ の Artist で変えられます/);
+  await closeAllSheets();
+  // 開き直しても残る・書き出しに入る
+  await boot({ search: '', storage });
+  clickStage('next');
+  $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === 'gen').click();
+  assert.ok($$('#tag-filter .filter-panel .chip').some((c) => c.textContent === '5th'));
+});

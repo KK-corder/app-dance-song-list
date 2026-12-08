@@ -318,7 +318,7 @@ export function removeSong(songs, id) {
 
 // ---- 書き出し・読み込み ----
 
-export function buildExport(songs, now = new Date().toISOString(), tagKinds = {}) {
+export function buildExport(songs, now = new Date().toISOString(), tagKinds = {}, artistInfo = {}) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
   const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt', 'practicedAt'];
   return {
@@ -326,6 +326,7 @@ export function buildExport(songs, now = new Date().toISOString(), tagKinds = {}
     exportedAt: now,
     songs: songs.map((s) => Object.fromEntries(allowed.map((k) => [k, s[k]]))),
     tagKinds: normalizeTagKinds(tagKinds),
+    artistInfo: normalizeArtistInfo(artistInfo),
   };
 }
 
@@ -340,7 +341,7 @@ export function parseImport(textValue, opts = {}) {
   const list = Array.isArray(data) ? data : data && Array.isArray(data.songs) ? data.songs : null;
   if (!list) return { ok: false, error: '曲の一覧（songs）が見つかりませんでした' };
   const { songs, skipped } = normalizeSongs(list, opts);
-  return { ok: true, songs, skipped, counts: countByStage(songs), tagKinds: normalizeTagKinds(data && data.tagKinds) };
+  return { ok: true, songs, skipped, counts: countByStage(songs), tagKinds: normalizeTagKinds(data && data.tagKinds), artistInfo: normalizeArtistInfo(data && data.artistInfo) };
 }
 
 export function applyImport(existing, imported, mode, { makeId = newId } = {}) {
@@ -533,4 +534,27 @@ export function renameArtist(songs, from, to, now = new Date().toISOString()) {
     return { ...s, artist: next, updatedAt: now };
   });
   return { songs: out, changed };
+}
+
+// アーティストごとのグループ（girls・boys）と世代（1st〜5th）。本人が設定で決める。
+// 曲にそのアーティストを入れると、グループと世代のタグが自動で付く（曲のタグには書き込まず、表示と絞り込みで足す）
+export function normalizeArtistInfo(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [name, info] of Object.entries(v).slice(0, 1000)) {
+    const a = String(name).trim();
+    if (!a || !info || typeof info !== 'object') continue;
+    const group = PRESET_TAGS.group.includes(info.group) ? info.group : '';
+    const gen = PRESET_TAGS.gen.includes(info.gen) ? info.gen : '';
+    if (group || gen) out[a] = { group, gen };
+  }
+  return out;
+}
+export function autoTags(artist, info = {}) {
+  const i = info[(artist || '').trim()];
+  return i ? [i.group, i.gen].filter(Boolean) : [];
+}
+export function withAutoTags(song, info = {}) {
+  const extra = autoTags(song.artist, info).filter((t) => !(song.tags || []).includes(t));
+  return extra.length ? { ...song, tags: [...(song.tags || []), ...extra] } : song;
 }
