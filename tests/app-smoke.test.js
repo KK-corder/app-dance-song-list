@@ -548,5 +548,15 @@ test('動画: 左右の端を 2 回タップで 5 秒戻す・送る（続ける
   assert.equal(player.isPlaying(), false, 'すぐには再生しない');
   await wait(350);
   assert.equal(player.isPlaying(), true, '1 回タップで再生');
+  // YouTube のアプリで、今の位置から開く（押したら、こちらは止める）
+  player.seekTo(42);
+  const link = sheet.querySelectorAll('a').find((a) => a.textContent === 'YouTube のアプリで開く');
+  assert.ok(link);
+  link.dispatchEvent(new FakeEvent('click', {}));
+  assert.match(link.getAttribute('href'), /^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]+&t=42s$/);
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(player.isPlaying(), false);
   await closeAllSheets();
+  // 効かなかったログインの入口は消した
+  assert.ok(!readFileSync(new URL('../js/app.js', import.meta.url), 'utf8').includes('ServiceLogin'));
 });

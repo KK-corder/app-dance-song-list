@@ -830,8 +830,19 @@ function openSong(id) {
         el('div', { class: 'texts' },
           el('div', { class: 't1 small', text: song.video.title || 'YouTube の動画' }),
           song.video.channel ? el('div', { class: 't2', text: song.video.channel }) : null)),
+      youtubeLink(song.video.id),
       el('button', { type: 'button', class: 'cell cell-btn', onclick: () => openCandidates(id, mountVideo) },
         `ほかの動画にする（候補 ${song.candidates.length} 本）`));
+  }
+
+  // YouTube のアプリで、今の位置から開く（Premium なら広告なし・オフライン保存した動画も再生できる。速さ・くり返しは使えない）
+  function youtubeLink(videoId) {
+    const a = el('a', { class: 'cell cell-btn', target: '_blank', rel: 'noopener', text: 'YouTube のアプリで開く' });
+    const at = () => Math.floor(practice && player ? player.getCurrentTime() || 0 : 0);
+    const href = () => `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}${at() > 0 ? `&t=${at()}s` : ''}`;
+    a.setAttribute('href', href());
+    a.addEventListener('click', () => { a.setAttribute('href', href()); if (practice && player && player.isPlaying && player.isPlaying()) { practice.togglePlay(); update(); } });
+    return a;
   }
 
   function renderDetails() {
@@ -1048,12 +1059,6 @@ function openSettings() {
         el('li', { text: '「認証情報」→「API キー」を作り、ウェブサイトを https://kk-corder.github.io/* に、API を YouTube Data API v3 だけに制限する' }),
         el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
-      DEMO ? null : el('div', { class: 'sec', text: 'YouTube のアカウント（試し）' }),
-      DEMO ? null : el('div', { class: 'list' }, el('button', {
-        type: 'button', class: 'cell cell-btn',
-        onclick: () => { location.href = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://m.youtube.com/'); },
-      }, 'このアプリの中で YouTube にログインする')),
-      DEMO ? null : el('p', { class: 'footnote', text: 'Premium のアカウントでログインすると、振り動画の広告が消えるかもしれません（ホーム画面のアプリは Safari とログインが別のため）。ログインできたら、アプリを上にスワイプして閉じ、開き直してください' }),
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
