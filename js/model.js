@@ -172,6 +172,7 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
   if (!title) return null;
   let stage = raw.stage;
   if (stage === undefined || stage === null || stage === '') stage = 'want';
+  if (typeof stage !== 'string') return null;
   // 前の段階の曲は、もとの「次やる」の曲のあとに、練習中 → 撮ったの順で並べる（renumber で 0,1,2… に戻る）
   const oldOffset = { practicing: 1e6, filmed: 2e6 }[stage] ?? 0;
   if (Object.hasOwn(OLD_STAGES, stage)) stage = OLD_STAGES[stage];

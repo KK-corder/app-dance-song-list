@@ -845,3 +845,14 @@ test('アーティストのグループ・世代を設定で決めると、そ�
   $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === 'gen').click();
   assert.ok($$('#tag-filter .filter-panel .chip').some((c) => c.textContent === '5th'));
 });
+
+test('不正な段階が混じる保存でも起動し、旧タグの移行で元の保存データを消さない', async () => {
+  const songs = Array.from({ length: 95 }, (_, i) => ({ id: `startup-${i}`, title: `正常な曲${i}`, stage: 'next', tags: ['Choreo'] }));
+  songs.splice(40, 0, { id: 'bad-stage', title: '不正な曲', stage: { toString: null } });
+  const raw = JSON.stringify({ version: 1, songs });
+  const storage = memoryStorage({ [STORAGE_KEY]: raw });
+  await boot({ search: '', storage });
+  assert.equal(rowTitles().length, 95);
+  assert.deepEqual(segCounts(), [0, 95, 0]);
+  assert.equal(storage.getItem(STORAGE_KEY), raw);
+});

@@ -194,3 +194,20 @@ test('パートをくり返す: 印から次の印まで（なければ終わり
   assert.deepEqual([r.start, r.end], [62, 180]); // 次の印がなければ動画の終わり
   assert.equal(practice.loopPart('2A').ok, false);
 });
+
+test('復元した区間 50〜90 秒は、長さ 60 秒の終端で 50 秒へ戻って再生し、保存値は変えない', () => {
+  const loop = { start: 50, end: 90, on: true };
+  const { clock, player, practice, changes, getSong } = setup({ loop }, 60);
+  player.seekTo(50);
+  player.play();
+  clock.advance(9);
+  assert.equal(practice.tick(), false);
+  clock.advance(1);
+  assert.equal(player.isEnded(), true);
+  assert.equal(practice.tick(), true);
+  assert.equal(player.getCurrentTime(), 50);
+  assert.equal(player.isPlaying(), true);
+  assert.deepEqual(practice.loop, loop);
+  assert.deepEqual(getSong().loop, loop);
+  assert.deepEqual(changes, []);
+});

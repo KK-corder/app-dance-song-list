@@ -1509,7 +1509,8 @@ function init() {
   if (loaded.corrupt) toast('保存していたデータが読めなかったため、別の場所に残して空から始めます');
   // 要らないタグ（Choreo・mobHP・スタジオ・エモゼミ）を 1 回だけ外す。あとで同じ名前を自分で付け直しても、もう外さない
   const DROP_DONE_KEY = DEMO ? 'dance-song-list-demo-dropped-tags-1' : 'dance-song-list-dropped-tags-1';
-  if (loaded.ok && !readJson(DROP_DONE_KEY)) {
+  // 読み飛ばした行があるときは、起動時の移行で元の保存データを上書きしない。
+  if (loaded.ok && !loaded.skipped && !readJson(DROP_DONE_KEY)) {
     const d = dropTags(state.songs);
     if (d.changed) { state.songs = d.songs; persist(); }
     writeJson(DROP_DONE_KEY, true);

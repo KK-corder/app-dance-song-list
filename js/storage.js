@@ -23,7 +23,7 @@ export function createStore({ storage, key, apiKeyKey = API_KEY_STORAGE_KEY }) {
       // 読めない中身は上書きする前に別のキーへ写して残す
       try { storage.setItem(`${key}-unreadable-backup`, raw); } catch { /* 残せなくても続ける */ }
     }
-    return { ok: true, songs: parsed.songs, corrupt: parsed.corrupt, empty: raw === null || raw === undefined };
+    return { ok: true, songs: parsed.songs, skipped: parsed.skipped, corrupt: parsed.corrupt, empty: raw === null || raw === undefined };
   }
 
   // 最後の保存の失敗の理由: null（通った）・'quota'（容量が足りない）・'unavailable'（保存できない環境）

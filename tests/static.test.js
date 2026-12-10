@@ -89,3 +89,9 @@ test('CSS: 入力欄の文字は 16px 以上・押すところは 44px・ノッ�
   assert.ok(!/100vh/.test(css));
   assert.match(css, /@media \(prefers-color-scheme: dark\)/);
 });
+
+test('サムネイル: 一覧の CSS 幅は 48px、撮った動画から作る画像は幅 240px', () => {
+  assert.match(read('styles.css'), /\.thumb\s*\{[^}]*\bwidth:\s*48px\s*;/);
+  assert.match(read('js/myvideo.js'), /const WIDTH = 240;/);
+  assert.match(read('js/myvideo.js'), /canvas\.width = WIDTH;/);
+});

@@ -117,7 +117,9 @@ export function createPractice({ player, song, onChange = () => {} }) {
     tick() {
       if (!loop || !loop.on) return false;
       const t = now();
-      if (t >= loop.end) {
+      const duration = player.getDuration();
+      const end = duration > 0 ? Math.min(loop.end, duration) : loop.end;
+      if (end > loop.start && t >= end) {
         // 区間の終わりが動画の終わりと同じだと、プレーヤーが「終わった」状態で止まるので、もう一度再生する
         const ended = typeof player.isEnded === 'function' && player.isEnded();
         player.seekTo(loop.start);
