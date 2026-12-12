@@ -559,3 +559,46 @@ export function withAutoTags(song, info = {}) {
   const extra = autoTags(song.artist, info).filter((t) => !(song.tags || []).includes(t));
   return extra.length ? { ...song, tags: [...(song.tags || []), ...extra] } : song;
 }
+
+// 帯とパートのくり返しで共用する区間。選択を外した印は保存したまま除く。
+export function partSegments(parts, marks, duration) {
+  if (!Number.isFinite(duration) || duration <= 0) return [];
+  const selected = splitParts(joinParts(parts));
+  const points = selected.filter((p) => Object.hasOwn(marks || {}, p))
+    .map((part) => ({ part, time: marks[part] }))
+    .filter(({ time }) => Number.isFinite(time) && time >= 0 && time < duration - 0.05)
+    .sort((a, b) => a.time - b.time);
+  const groups = [];
+  for (const { part, time } of points) {
+    const last = groups.at(-1);
+    if (last && time - last.start < 0.05 - 1e-9) last.parts.push(part);
+    else groups.push({ parts: [part], start: time });
+  }
+  if (!groups.length) return [];
+  for (const g of groups) g.parts.sort((a, b) => selected.indexOf(a) - selected.indexOf(b));
+  const segments = groups.map((g, i) => ({ ...g, end: groups[i + 1]?.start ?? duration }));
+  if (segments[0].start > 0) segments.unshift({ parts: [], start: 0, end: segments[0].start });
+  return segments;
+}
+
+export function partPosition(segments, time) {
+  const index = segments.findIndex((s, i) => time >= s.start && (time < s.end || i === segments.length - 1));
+  const current = segments[index] || null;
+  const next = index >= 0 ? segments[index + 1] || null : segments.find((s) => s.parts.length) || null;
+  return { current, next, remaining: next ? Math.max(0, next.start - time) : null };
+}
+
+export function matchesPartLoop(loop, segment) {
+  return !!(loop?.on && segment?.parts.length && Math.abs(loop.start - segment.start) <= 0.05 + 1e-9 && Math.abs(loop.end - segment.end) <= 0.05 + 1e-9);
+}
+
+export function normalizeArtistQuery(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().replace(/\s/g, '')
+    .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
+export function filterArtists(names, value) {
+  const query = normalizeArtistQuery(value);
+  return names.filter((n) => normalizeArtistQuery(n).includes(query))
+    .sort((a, b) => Number(normalizeArtistQuery(b).startsWith(query)) - Number(normalizeArtistQuery(a).startsWith(query)));
+}

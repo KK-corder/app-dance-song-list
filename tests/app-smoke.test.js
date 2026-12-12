@@ -232,7 +232,7 @@ test('デモ: 再生のシートの操作が作り物のプレーヤーに伝わ
   player.seekTo(42);
   btn((b) => b.classList.contains('mark-set')).click();
   player.seekTo(3);
-  btn((b) => b.classList.contains('mark-jump') && b.textContent.includes('chorus2')).click();
+  btn((b) => b.classList.contains('part-segment') && b.getAttribute('aria-label').startsWith('chorus2 ')).click();
   assert.equal(Math.round(player.getCurrentTime()), 42);
   player.seekTo(5);
   btn((b) => b.getAttribute('aria-label') === '左右反転（鏡）').click();
@@ -855,4 +855,157 @@ test('不正な段階が混じる保存でも起動し、旧タグの移行で�
   assert.equal(rowTitles().length, 95);
   assert.deepEqual(segCounts(), [0, 95, 0]);
   assert.equal(storage.getItem(STORAGE_KEY), raw);
+});
+
+test('候補の絞り込み: 追加と詳細でIME確定・一致の色・再押下・0件案内・開き直し', async () => {
+  const storage = memoryStorage();
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', artist: 'ABC', stage: 'want' },
+    { id: 'b', title: 'B', artist: 'ABC D', stage: 'want' },
+    { id: 'c', title: 'C', artist: 'テスト', stage: 'want' },
+  ] }));
+  await boot({ storage });
+  clickStage('want');
+  for (const mode of ['add', 'detail']) {
+    if (mode === 'add') $('#add-button').click();
+    else $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'A').querySelector('.row-content').click();
+    const sheet = topSheet();
+    const input = sheet.querySelectorAll('.field-input').find((n) => n.getAttribute('placeholder') === '任意');
+    const chips = () => sheet.querySelectorAll('.artist-chips .chip');
+    input.value = ''; input.dispatchEvent(new FakeEvent('input'));
+    assert.equal(chips().length, 3);
+    const originalOrder = chips().map((b) => b.textContent);
+    input.dispatchEvent(new FakeEvent('compositionstart'));
+    input.value = 'てす'; input.dispatchEvent(new FakeEvent('input'));
+    assert.equal(chips().length, 3);
+    input.dispatchEvent(new FakeEvent('compositionend'));
+    assert.deepEqual(chips().map((b) => b.textContent), ['テスト']);
+    input.value = 'ａ b'; input.dispatchEvent(new FakeEvent('input'));
+    assert.deepEqual(chips().map((b) => b.textContent), originalOrder.filter((n) => n.startsWith('ABC')));
+    chips().find((b) => b.textContent === 'ABC').click();
+    assert.equal(input.value, 'ABC');
+    assert.deepEqual(chips().map((b) => [b.textContent, b.getAttribute('aria-pressed')]).sort((a, b) => a[0].length - b[0].length), [['ABC', 'true'], ['ABC D', 'false']]);
+    chips().find((b) => b.textContent === 'ABC').click();
+    assert.equal(input.value, ''); assert.equal(chips().length, 3);
+    input.value = '新しい名前'; input.dispatchEvent(new FakeEvent('input'));
+    assert.equal(chips().length, 0);
+    assert.equal(sheet.querySelector('.artist-new').textContent, '新しいアーティストとして入ります');
+    input.value = 'ABC'; input.dispatchEvent(new FakeEvent('input')); input.dispatchEvent(new FakeEvent('change'));
+    await closeAllSheets();
+  }
+  $$('.swipe').find((r) => r.querySelector('.t1').textContent === 'A').querySelector('.row-content').click();
+  assert.deepEqual(topSheet().querySelectorAll('.artist-chips .chip').map((b) => [b.textContent, b.getAttribute('aria-pressed')]).sort((a, b) => a[0].length - b[0].length), [['ABC', 'true'], ['ABC D', 'false']]);
+  await closeAllSheets();
+});
+
+test('帯の画面: くり返し中の範囲外タップとParts解除で停止し、保存と通知に反映する', async (t) => {
+  const storage = memoryStorage();
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'Timeline', parts: '1A・1B・chorus1', marks: { '1A': 20, '1B': 38, chorus1: 56 }, stage: 'want', video: { id: 'demo0000001' } },
+  ] }));
+  await boot({ storage });
+  clickStage('want');
+  $$('.swipe')[0].querySelector('.row-content').click();
+  t.after(closeAllSheets);
+  const sheet = topSheet(), { player, practice } = globalThis.__danceDemo;
+  const segment = (name) => sheet.querySelectorAll('.part-segment').find((b) => b.getAttribute('aria-label').startsWith(`${name} `));
+  const saved = () => JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs[0];
+  const hold = async (b) => {
+    b.dispatchEvent(new FakeEvent('pointerdown', { pointerId: 1, clientX: 5, clientY: 5 }));
+    await wait(520);
+    b.dispatchEvent(new FakeEvent('pointerup', { pointerId: 1, clientX: 5, clientY: 5 }));
+    b.click();
+  };
+  await hold(segment('1A'));
+  player.seekTo(30);
+  segment('1A').click();
+  assert.equal(player.getCurrentTime(), 20);
+  assert.equal(practice.loop.on, true);
+  segment('chorus1').click();
+  assert.deepEqual(practice.loop, { start: 20, end: 38, on: false });
+  assert.deepEqual(saved().loop, practice.loop);
+  assert.ok(document.documentElement.textContent.includes('くり返しを止めました'));
+  for (let i = 0; i < 5; i++) practice.tick();
+  assert.equal(player.getCurrentTime(), 56);
+  assert.equal(segment('1A').classList.contains('looping'), false);
+  assert.equal(parseFloat(sheet.querySelector('.part-playhead').style.left), 56 / player.getDuration() * 100);
+  await hold(segment('1A'));
+  sheet.querySelectorAll('.parts-picker .chip').find((b) => b.textContent === '1A').click();
+  assert.deepEqual(practice.loop, { start: 20, end: 38, on: false });
+  assert.deepEqual(saved().loop, practice.loop);
+  assert.equal(saved().marks['1A'], 20);
+  assert.equal(saved().parts, '1B・chorus1');
+  assert.equal(segment('1A'), undefined);
+  assert.ok(document.documentElement.textContent.includes('Parts を変えたので、くり返しを止めました'));
+  player.seekTo(60);
+  assert.equal(practice.tick(), false);
+  assert.equal(player.getCurrentTime(), 60);
+  sheet.querySelectorAll('.parts-picker .chip').find((b) => b.textContent === '1A').click();
+  assert.ok(segment('1A'));
+  assert.equal(practice.loop.on, false);
+});
+
+test('帯の画面: 比率・再生位置・境目・長押し・追加削除・選択復元・保存・読み込み前', async (t) => {
+  const storage = memoryStorage();
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'Timeline', parts: 'intro・1A・1B・chorus1', marks: { intro: 5, '1A': 20, '1B': 20 }, stage: 'want', video: { id: 'demo0000001' } },
+  ] }));
+  await boot({ storage });
+  clickStage('want');
+  $$('.swipe')[0].querySelector('.row-content').click();
+  t.after(closeAllSheets);
+  const sheet = topSheet(), { player, practice } = globalThis.__danceDemo;
+  const segments = () => sheet.querySelectorAll('.part-segment');
+  const button = (text) => sheet.querySelectorAll('button').find((b) => b.textContent === text);
+  const tick = async (time) => { player.seekTo(time); await wait(270); };
+  assert.equal(sheet.querySelector('.part-timeline').parentNode, sheet.querySelector('.video-stick'));
+  assert.notEqual(sheet.querySelector('.part-marks').parentNode, sheet.querySelector('.video-stick'));
+  assert.equal(segments().length, 3);
+  assert.equal(parseFloat(segments()[0].style.width), 5 / player.getDuration() * 100);
+  await tick(10);
+  assert.equal(sheet.querySelector('.part-status').textContent, '今: intro ・ 次の 1A/1B まで 0:10');
+  assert.equal(segments()[1].classList.contains('current'), true);
+  assert.equal(parseFloat(sheet.querySelector('.part-playhead').style.left), 10 / player.getDuration() * 100);
+  await tick(20);
+  assert.equal(sheet.querySelector('.part-status').textContent, '今: 1A/1B');
+  segments()[0].click(); assert.equal(player.getCurrentTime(), 0);
+  const press = async (b) => {
+    b.dispatchEvent(new FakeEvent('pointerdown', { pointerId: 1, clientX: 5, clientY: 5 }));
+    await wait(520);
+    b.dispatchEvent(new FakeEvent('pointerup', { pointerId: 1, clientX: 5, clientY: 5 }));
+    b.click();
+  };
+  await tick(10); await press(segments()[0]);
+  assert.equal(player.getCurrentTime(), 10); assert.equal(practice.loop, null);
+  await press(segments()[2]);
+  assert.deepEqual(practice.loop, { start: 20, end: player.getDuration(), on: true });
+  assert.ok(segments()[2].classList.contains('looping'));
+  assert.equal(sheet.querySelector('.loop-bar').hidden, false);
+  player.seekTo(30); await press(segments()[2]);
+  assert.equal(practice.loop.on, false); assert.equal(player.getCurrentTime(), 30);
+  button('＋ chorus1').click();
+  assert.equal(practice.marks.chorus1, 30); assert.equal(segments().length, 4);
+  player.seekTo(40); button('chorus1 0:30').click();
+  assert.equal(practice.marks.chorus1, 30, '普段の時刻ボタンは印を動かさない');
+  await press(segments()[2]); // 20〜30
+  button('印を直す').click();
+  sheet.querySelectorAll('.mark-remove').find((b) => b.getAttribute('aria-label') === 'chorus1 の印を外す').click();
+  assert.equal(practice.loop.on, false);
+  assert.ok(document.documentElement.textContent.includes('印を変えたので、くり返しを止めました'));
+  assert.equal(segments().length, 3);
+  assert.equal(Object.hasOwn(JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs[0].marks, 'chorus1'), false);
+  button('終わる').click();
+  sheet.querySelectorAll('.parts-picker .chip').find((b) => b.textContent === 'intro').click();
+  assert.equal(segments().length, 2); assert.equal(practice.marks.intro, 5);
+  sheet.querySelectorAll('.parts-picker .chip').find((b) => b.textContent === 'intro').click();
+  assert.equal(segments().length, 3);
+  const getDuration = player.getDuration;
+  player.getDuration = () => 0; await wait(270);
+  assert.equal(segments().length, 0);
+  assert.ok(sheet.querySelector('.part-timeline').textContent.includes('動画を読み込むと、パートの帯が出ます'));
+  assert.ok(sheet.querySelectorAll('.mark-chips button').every((b) => b.disabled));
+  button('＋ chorus1').click(); assert.equal(practice.marks.chorus1, undefined);
+  player.getDuration = getDuration; await wait(270);
+  assert.equal(segments().length, 3);
+  assert.ok(sheet.querySelectorAll('.mark-chips button').every((b) => !b.disabled));
 });

@@ -321,3 +321,30 @@ html.video-full, html.video-full body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .seg-ind { transition: none; } .slide-r, .slide-l { animation: none; } }
 .destructive-text { color: var(--red); }
 .chip.auto { opacity: .75; }
+
+/* パートの帯: 幅は秒数の比率。狭い区間にも余白の最小幅を足さない。 */
+.part-timeline { margin: 0 16px; min-width: 0; }
+.part-track { display: flex; position: relative; height: 38px; border-radius: 7px; background: var(--fill); }
+.part-segment { flex: none; min-width: 0; padding: 0; height: 38px; overflow: hidden; box-shadow: inset -1px 0 var(--bg); color: var(--label); position: relative;
+  touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.part-segment:first-child { border-radius: 7px 0 0 7px; }
+.part-segment:last-of-type { border-radius: 0 7px 7px 0; }
+.part-segment.tone-0 { background: color-mix(in srgb, var(--blue) 18%, var(--bg)); }
+.part-segment.tone-1 { background: color-mix(in srgb, var(--blue) 32%, var(--bg)); }
+.part-segment.unnamed { background: var(--fill); }
+.part-segment.current { background: var(--blue); color: #fff; }
+.part-segment.looping { box-shadow: inset 0 0 0 3px var(--label); }
+.part-label { font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.part-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; transform: translateX(-1px); pointer-events: none; }
+/* 名前の高さには線を描かず、上下の端で再生位置を示す。 */
+.part-playhead::before, .part-playhead::after { content: ''; position: absolute; left: 0; width: 2px; height: 8px; background: var(--label); box-shadow: 0 0 0 1px var(--bg); }
+.part-playhead::before { top: 0; }
+.part-playhead::after { bottom: 0; }
+.part-status { margin: 6px 0 0; font-size: 12px; color: var(--label2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part-marks { margin: 8px 16px; }
+.mark-chip, .mark-edit-toggle, .mark-remove { min-height: 36px; padding: 6px 10px; border-radius: 18px; background: var(--fill); font-size: 13px; color: var(--label); }
+.mark-chip.unset { color: var(--label2); }
+.mark-edit-toggle, .mark-remove { color: var(--blue); }
+.mark-edit-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.mark-chips button:disabled { opacity: .4; }
+.artist-new { color: var(--label2); font-size: 13px; }

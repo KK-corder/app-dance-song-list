@@ -72,7 +72,7 @@ test('速さは 6 つの選択肢のどれか。前に保存した細かい速�
 });
 
 test('パートの印: 今の位置を付けて保存し、押すとそこへ飛ぶ。ない印には飛ばない', () => {
-  const { player, practice, changes } = setup();
+  const { player, practice, changes } = setup({ parts: '1A' });
   player.seekTo(32.27);
   assert.equal(practice.setMark('1A'), 32.3);
   assert.deepEqual(changes.at(-1), { marks: { '1A': 32.3 } });
@@ -180,7 +180,7 @@ test('速さ・反転・区間は曲ごとに保存され、閉じて開き直�
 });
 
 test('パートをくり返す: 印から次の印まで（なければ終わりまで）を区間にしてくり返しを入れる', () => {
-  const { player, practice, changes } = setup({}, 180);
+  const { player, practice, changes } = setup({ parts: 'intro・1A・chorus1' }, 180);
   player.seekTo(30); practice.setMark('1A');
   player.seekTo(62); practice.setMark('chorus1');
   player.seekTo(10); practice.setMark('intro');

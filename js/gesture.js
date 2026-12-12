@@ -29,3 +29,45 @@ export function dropIndex(start, dy, rowHeight, count) {
   const to = start + Math.round(dy / rowHeight);
   return Math.max(0, Math.min(count - 1, to));
 }
+
+// 帯の操作。pointerup でタップを処理し、その後の互換 click は飲み込む。
+export function bindPartPress(element, { tap, hold, schedule = setTimeout, cancel = clearTimeout }) {
+  let down = null, timer = null, pointerClick = false;
+  const stopTimer = () => { if (timer !== null) cancel(timer); timer = null; };
+  const reset = () => { stopTimer(); down = null; };
+  element.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    pointerClick = true;
+    if (down || e.isPrimary === false) { reset(); return; }
+    down = { id: e.pointerId, x: e.clientX, y: e.clientY, canceled: false, held: false };
+    try { element.setPointerCapture(e.pointerId); } catch { /* 古い環境では省略 */ }
+    timer = schedule(() => {
+      timer = null;
+      if (!down || down.canceled || !element.isConnected) return;
+      down.held = true;
+      hold();
+    }, 500);
+  });
+  const moved = (e) => {
+    if (!down || down.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 10) { down.canceled = true; stopTimer(); }
+  };
+  element.addEventListener('pointermove', moved);
+  element.addEventListener('pointerup', (e) => {
+    if (!down || down.id !== e.pointerId) return;
+    moved(e);
+    const fire = !down.canceled && !down.held;
+    reset();
+    if (fire) tap();
+  });
+  element.addEventListener('pointercancel', reset);
+  element.addEventListener('lostpointercapture', reset);
+  element.addEventListener('contextmenu', (e) => e.preventDefault());
+  element.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (pointerClick && e.detail !== 0) { pointerClick = false; return; }
+    pointerClick = false;
+    tap(); // キーボード・支援技術からの click
+  });
+  return reset;
+}

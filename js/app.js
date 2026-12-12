@@ -1,19 +1,19 @@
 // 画面。外から来た文字（曲名・動画の題・チャンネル）は全部 textContent／テキストノードで入れる（HTML として解釈させる書き方を使わない）
 import {
-  STAGES, RATE_CHOICES, PART_OPTIONS, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
+  STAGES, RATE_CHOICES, PART_OPTIONS, PART_SHORT, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
   buildExport, exportFileName, parseImport, applyImport, formatTime,
   tagList, hasAllTags, countFillTargets, applyFill, NO_TAG, renameTag,
   TAG_KINDS, PRESET_TAGS, ARTIST_PREFIX, kindOf, normalizeTagKinds, tagsByKind, artistList, dropTags, shortParts, sortByArtist, renameArtist,
-  normalizeArtistInfo, autoTags, withAutoTags,
+  normalizeArtistInfo, autoTags, withAutoTags, filterArtists, normalizeArtistQuery, partPosition, matchesPartLoop,
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
 import { addSongAndSearch, findVideo, chooseVideo } from './actions.js';
 import { createPractice } from './practice.js';
 import { createFakePlayer, createYouTubePlayer } from './player.js';
-import { classifyGesture, settleSwipe, clampSwipe, dropIndex } from './gesture.js';
+import { classifyGesture, settleSwipe, clampSwipe, dropIndex, bindPartPress } from './gesture.js';
 import { demoSongs, fakeSearch, demoDuration } from './demo.js';
 import { frameFromVideo } from './myvideo.js';
 import { createVideoStore, idbAdapter, formatSize } from './videostore.js';
@@ -537,20 +537,25 @@ function partsPicker(value, onChange) {
 
 // 前に入れたアーティストを押して入れる（全部・多い順）。押している名前は色が付く。もう一度押すと外す
 function artistChips(input, onPick = () => {}) {
-  const names = knownArtists(state.songs, 200);
-  if (!names.length) return null;
+  const names = knownArtists(state.songs, Infinity);
   const box = el('div', { class: 'chips artist-chips', role: 'group', 'aria-label': '前に入れたアーティスト' });
+  let composing = false;
   const draw = () => {
+    if (composing) return;
     box.textContent = '';
-    const cur = input.value.trim();
-    for (const n of names) {
-      const on = cur === n;
+    const cur = normalizeArtistQuery(input.value);
+    const matches = filterArtists(names, input.value);
+    if (cur && !matches.length) box.append(el('small', { class: 'artist-new', text: '新しいアーティストとして入ります' }));
+    for (const n of matches) {
+      const on = cur === normalizeArtistQuery(n);
       box.append(el('button', {
         type: 'button', class: `chip k-artist ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
         onclick: () => { input.value = on ? '' : n; onPick(input.value); draw(); },
       }, n));
     }
   };
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; draw(); });
   input.addEventListener('input', draw);
   input.addEventListener('change', draw);
   draw();
@@ -673,8 +678,10 @@ function openSong(id) {
   const controls = el('div', { class: 'player-ctrls' });
   const videoCells = el('div', { class: 'video-line' });
   const details = el('div', {});
-  const videoStick = el('div', { class: 'video-stick' }, videoBox);
-  const body = el('div', {}, videoStick, videoCells, controls, details,
+  const timelineBox = el('div', { class: 'part-timeline' });
+  const marksBox = el('div', { class: 'part-marks' });
+  const videoStick = el('div', { class: 'video-stick' }, videoBox, videoCells, timelineBox);
+  const body = el('div', {}, videoStick, marksBox, controls, details,
     el('div', { class: 'list' }, el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => confirmDelete(get(), () => sheet.close()) }, '曲を削除')));
 
   const sheet = openSheet({
@@ -791,32 +798,97 @@ function openSong(id) {
     document.documentElement.classList.toggle('video-full', !!on);
   }
 
-  // パートの印
-  const marksBox = el('div', {});
+  // 帯は動画と一緒に残し、印を直すボタンはスクロールに流す。
+  let editingMarks = false, timelineDuration = null;
+  let timelineSegments = [], segmentButtons = [], playhead = null, partStatus = null;
+  let cancelPresses = [];
   function renderMarks() {
+    cancelPresses.forEach((cancel) => cancel());
+    cancelPresses = [];
     marksBox.textContent = '';
+    timelineBox.textContent = '';
+    segmentButtons = []; playhead = null; partStatus = null;
     const song = get();
     if (!song || !song.video || !practice) return;
+    practice.setParts(song.parts);
     const parts = splitParts(song.parts);
     const marks = practice.marks;
-    marksBox.append(el('div', { class: 'sec', text: 'パートへ飛ぶ' }));
+    const duration = player.getDuration();
+    timelineDuration = duration;
+    timelineSegments = practice.segments();
     if (!parts.length) {
-      marksBox.append(el('p', { class: 'footnote', text: '下の「やるパート」を選ぶと、ここでパートごとに印を付けて、そこへ飛べます' }));
+      timelineBox.append(el('p', { class: 'footnote', text: 'Parts を選ぶと、パートごとに印を付け、帯を押して飛んだり長押しでくり返したりできます' }));
       return;
     }
-    marksBox.append(el('div', { class: 'list' }, parts.map((p) => {
+    if (!(duration > 0)) {
+      timelineBox.append(el('p', { class: 'footnote', text: '動画を読み込むと、パートの帯が出ます' }));
+    } else {
+      const track = el('div', { class: 'part-track', 'aria-label': 'パートの帯' });
+      timelineSegments.forEach((segment, i) => {
+        const name = segment.parts.join('/');
+        const label = el('span', { class: 'part-label', text: segment.parts.map((p) => PART_SHORT[p] || p).join('/') });
+        const button = el('button', { type: 'button', class: `part-segment tone-${i % 2}${name ? '' : ' unnamed'}`,
+          'aria-label': `${name || '最初の印より前'} ${formatTime(segment.start)}–${formatTime(segment.end)}`, 'aria-pressed': 'false' }, label);
+        button.style.width = `${(segment.end - segment.start) / duration * 100}%`;
+        cancelPresses.push(bindPartPress(button, {
+          tap: () => { practice.seekSegment(segment.start); update(); },
+          hold: () => {
+            if (!segment.parts.length) return;
+            const r = practice.loopPart(segment.parts[0]);
+            if (!r.ok) toast(r.message);
+            update();
+          },
+        }));
+        segmentButtons.push({ button, label, segment });
+        track.append(button);
+      });
+      playhead = el('div', { class: 'part-playhead', 'aria-hidden': 'true' });
+      track.append(playhead);
+      partStatus = el('p', { class: 'part-status' });
+      timelineBox.append(track, partStatus);
+    }
+    const buttons = el('div', { class: 'chips mark-chips' });
+    const set = (p) => {
+      const wasOn = practice.loop?.on;
+      const t = practice.setMark(p);
+      // くり返し解除の通知を、印の追加通知で上書きしない。
+      if (t !== null && !(wasOn && !practice.loop?.on)) toast(`${p} を ${formatTime(t)} に付けました`);
+      renderMarks(); update();
+    };
+    for (const p of parts) {
       const has = Object.hasOwn(marks, p);
-      return el('div', { class: 'cell mark-row' },
-        el('button', { type: 'button', class: `mark-jump ${has ? '' : 'unset'}`, disabled: !has, onclick: () => { practice.jumpTo(p); update(); } },
-          el('span', { class: 'mark-name', text: p }), el('span', { class: 'mark-time', text: has ? formatTime(marks[p]) : '印なし' })),
-        has ? el('button', { type: 'button', class: 'mark-set', 'aria-label': `${p} をくり返す`, onclick: () => {
-          const r = practice.loopPart(p);
-          if (!r.ok) { toast(r.message); return; }
-          toast(`${p}（${formatTime(r.start)}–${formatTime(r.end)}）をくり返します`); update();
-        } }, '🔁') : null,
-        el('button', { type: 'button', class: 'mark-set', onclick: () => { const t = practice.setMark(p); toast(`${p} を ${formatTime(t)} に付けました`); renderMarks(); } }, '今の位置'));
-    })),
-    el('p', { class: 'footnote', text: '動画をそのパートの頭まで進めて「今の位置」を押すと、名前を押すだけで飛べます。🔁 で次の印までをくり返します' }));
+      if (editingMarks && has) {
+        buttons.append(el('div', { class: 'mark-edit-group' },
+          el('span', { text: `${p} ${formatTime(marks[p])}` }),
+          el('button', { type: 'button', class: 'mark-set', disabled: !(duration > 0), 'aria-label': `${p} を今の位置にする`, onclick: () => set(p) }, '今の位置にする'),
+          el('button', { type: 'button', class: 'mark-remove', disabled: !(duration > 0), 'aria-label': `${p} の印を外す`, onclick: () => {
+            practice.removeMark(p); renderMarks(); update();
+          } }, '外す')));
+      } else {
+        buttons.append(el('button', { type: 'button', class: `mark-chip ${has ? 'marked' : 'mark-set unset'}`, disabled: !(duration > 0),
+          onclick: () => { if (!has) set(p); } }, has ? [el('span', { text: p }), ' ', el('span', { class: 'mark-time', text: formatTime(marks[p]) })] : `＋ ${p}`));
+      }
+    }
+    buttons.append(el('button', { type: 'button', class: 'mark-edit-toggle', disabled: !(duration > 0), 'aria-pressed': editingMarks ? 'true' : 'false',
+      onclick: () => { editingMarks = !editingMarks; renderMarks(); update(); } }, editingMarks ? '終わる' : '印を直す'));
+    marksBox.append(buttons, el('p', { class: 'footnote', text: '帯を押すとそのパートへ。長押しでくり返し、もう一度長押しで解除。＋ で今の位置に印を付けます' }));
+  }
+  function updateTimeline(time, duration) {
+    if (duration !== timelineDuration) renderMarks();
+    if (!playhead || !partStatus) return;
+    const { current, next, remaining } = partPosition(timelineSegments, time);
+    playhead.style.left = `${Math.max(0, Math.min(100, time / duration * 100))}%`;
+    for (const { button, label, segment } of segmentButtons) {
+      button.classList.toggle('current', segment === current);
+      const looping = matchesPartLoop(practice.loop, segment);
+      button.classList.toggle('looping', looping);
+      button.setAttribute('aria-pressed', looping ? 'true' : 'false');
+      // 実際の区間幅に収まる名前だけを表示。狭い区間もボタンと読み上げ名を残す。
+      label.hidden = button.clientWidth < label.textContent.length * 8 + 12;
+    }
+    const nowText = current?.parts.length ? `今: ${current.parts.join('/')}` : '';
+    const nextText = next ? `次の ${next.parts.join('/')} まで ${formatTime(Math.ceil(remaining))}` : '';
+    partStatus.textContent = [nowText, nextText].filter(Boolean).join(' ・ ') || '＋ で今の位置に印を付けてください';
   }
 
   // 練習中は画面を消さない（再生している間だけ。止めたら離す）
@@ -837,6 +909,7 @@ function openSong(id) {
 
   function teardown() {
     keepAwake(false);
+    cancelPresses.forEach((cancel) => cancel());
     setFull(false);
     clearInterval(timer);
     timer = null;
@@ -886,6 +959,9 @@ function openSong(id) {
     teardown();
     videoBox.textContent = '';
     controls.textContent = '';
+    timelineBox.textContent = '';
+    marksBox.textContent = '';
+    timelineDuration = null; editingMarks = false;
     const song = get();
     renderVideoCells();
     if (!song) return;
@@ -911,7 +987,7 @@ function openSong(id) {
         onLoadFailed: () => showVideoError('動画を読み込めませんでした。通信を確かめてください。'),
       });
     }
-    practice = createPractice({ player, song, onChange: save });
+    practice = createPractice({ player, song, onChange: save, onMessage: toast });
     if (DEMO) practice.apply();
     videoBox.append(videoTouch(frame), fullBar());
     window.__danceDemo = DEMO ? { player, practice } : undefined;
@@ -956,8 +1032,7 @@ function openSong(id) {
       el('div', { class: 'list' },
         el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirrorSw),
         el('div', { class: 'cell' }, el('span', { text: '区間をくり返す' }), loopSw),
-        el('div', { class: 'cell marks' }, markStart, markEnd)),
-      marksBox);
+        el('div', { class: 'cell marks' }, markStart, markEnd)));
     ui = { range, loopBar, played, cur, loopLabel, dur, playBtn, rateBtns, mirrorSw, loopSw, markStart, markEnd };
     renderMarks();
     update();
@@ -967,6 +1042,7 @@ function openSong(id) {
     if (!ui || !player || !practice) return;
     const d = player.getDuration();
     const t = player.getCurrentTime();
+    updateTimeline(t, d);
     if (player.render) player.render();
     ui.range.max = String(d > 0 ? d : 100);
     if (!scrubbing) { ui.range.value = String(t); ui.cur.textContent = formatTime(t); }
@@ -1049,7 +1125,7 @@ function openSong(id) {
     const tags = el('input', { class: 'field-input', type: 'text', value: song.tags.join('、'), placeholder: 'girls、hiphop', autocomplete: 'off' });
     tags.addEventListener('change', () => save({ tags: parseTags(tags.value) }));
     tagChipsBox = tagChips(tags, (v) => save({ tags: v }), artist);
-    const parts = partsPicker(song.parts, (v) => { save({ parts: v }); renderMarks(); });
+    const parts = partsPicker(song.parts, (v) => { save({ parts: v }); renderMarks(); update(); });
     const note = el('textarea', { class: 'field-input note', rows: '2', placeholder: 'Comment' });
     note.value = song.note;
     note.addEventListener('change', () => save({ note: note.value }));

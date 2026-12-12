@@ -1,5 +1,5 @@
 // 練習用の再生の操作（5 秒戻す・送る・速さ・反転・区間のくり返し）。プレーヤーは本物でも作り物でもよい
-import { RATE_CHOICES, normalizeRate, normalizeMarks } from './model.js';
+import { RATE_CHOICES, normalizeRate, normalizeMarks, splitParts, partSegments, matchesPartLoop } from './model.js';
 
 export const SKIP_SECONDS = 5;
 
@@ -17,12 +17,26 @@ export function setLoopPoint({ loop, draft, which, time, duration }) {
   return { loop: { start: d.start, end: d.end, on: loop ? loop.on : false }, draft: d, saved: true, message: null };
 }
 
-export function createPractice({ player, song, onChange = () => {} }) {
+export function createPractice({ player, song, onChange = () => {}, onMessage = () => {} }) {
   let rate = normalizeRate(song.rate);
   let marks = normalizeMarks(song.marks);
+  let parts = splitParts(song.parts);
   let mirror = song.mirror === true;
   let loop = song.loop ? { ...song.loop } : null;
   let draft = { start: loop ? loop.start : null, end: loop ? loop.end : null };
+
+  const segments = () => partSegments(parts, marks, player.getDuration());
+  function changeMarks(next) {
+    const wasPartLoop = segments().some((s) => matchesPartLoop(loop, s));
+    marks = normalizeMarks(next);
+    const patch = { marks: { ...marks } };
+    if (wasPartLoop && !segments().some((s) => matchesPartLoop(loop, s))) {
+      loop = { ...loop, on: false };
+      patch.loop = { ...loop };
+    }
+    onChange(patch);
+    if (patch.loop) onMessage('印を変えたので、くり返しを止めました');
+  }
 
   function availableRates() {
     const a = player.getAvailableRates();
@@ -40,6 +54,24 @@ export function createPractice({ player, song, onChange = () => {} }) {
   return {
     apply,
     availableRates,
+    segments,
+    setParts(value) {
+      const wasPartLoop = segments().some((s) => matchesPartLoop(loop, s));
+      parts = splitParts(value);
+      if (wasPartLoop && !segments().some((s) => matchesPartLoop(loop, s))) {
+        loop = { ...loop, on: false };
+        onChange({ loop: { ...loop } });
+        onMessage('Parts を変えたので、くり返しを止めました');
+      }
+    },
+    seekSegment(start) {
+      if (loop?.on && (start < loop.start || start >= loop.end)) {
+        loop = { ...loop, on: false };
+        onChange({ loop: { ...loop } });
+        onMessage('くり返しを止めました');
+      }
+      player.seekTo(start);
+    },
     get rate() { return rate; },
     get mirror() { return mirror; },
     get loop() { return loop ? { ...loop } : null; },
@@ -50,24 +82,28 @@ export function createPractice({ player, song, onChange = () => {} }) {
     // パートの印: 今の位置を付ける・そこへ飛ぶ
     setMark(part) {
       const key = String(part || '').trim();
-      if (!key) return null;
-      marks = normalizeMarks({ ...marks, [key]: now() });
-      onChange({ marks: { ...marks } });
+      if (!parts.includes(key) || !(player.getDuration() > 0)) return null;
+      changeMarks({ ...marks, [key]: now() });
       return marks[key];
     },
-    // そのパートの印から、次の印（なければ動画の終わり）までをくり返す
+    removeMark(part) {
+      if (!parts.includes(part) || !(player.getDuration() > 0) || !Object.hasOwn(marks, part)) return false;
+      const next = { ...marks };
+      delete next[part];
+      changeMarks(next);
+      return true;
+    },
+    // 同じ区間の再長押しは解除。帯と同じ有効な印だけで範囲を決める。
     loopPart(part) {
-      if (!Object.hasOwn(marks, part)) return { ok: false, message: '先に「今の位置にする」で印を付けてください' };
-      const start = marks[part];
-      const later = Object.values(marks).filter((t) => t > start + 0.05).sort((a, b) => a - b);
-      const d = player.getDuration();
-      const end = later.length ? later[0] : d;
-      if (!(end > start)) return { ok: false, message: 'この印のあとに動画が残っていません' };
-      loop = { start, end, on: true };
+      const segment = segments().find((s) => s.parts.includes(part));
+      if (!segment) return { ok: false, message: 'このパートにくり返せる区間がありません' };
+      const { start, end } = segment;
+      const on = !matchesPartLoop(loop, segment);
+      loop = { start, end, on };
       draft = { start, end };
       onChange({ loop: { ...loop } });
-      player.seekTo(start);
-      return { ok: true, start, end };
+      if (on) player.seekTo(start);
+      return { ok: true, start, end, on };
     },
     jumpTo(part) {
       if (!Object.hasOwn(marks, part)) return false;
