@@ -42,6 +42,7 @@ function dispatchFetch(listeners, url, method = 'GET') {
 test('外の通信（youtube.com・googleapis.com・ytimg.com など）は横取りしない', () => {
   const { listeners } = loadSw();
   for (const url of [
+    'https://itunes.apple.com/search?term=Song&entity=song&limit=10&country=JP',
     'https://www.youtube.com/iframe_api',
     'https://www.youtube.com/embed/dQw4w9WgXcQ?playsinline=1',
     'https://www.googleapis.com/youtube/v3/search?part=snippet&q=x&key=K',

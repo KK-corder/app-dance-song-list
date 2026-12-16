@@ -1,5 +1,6 @@
 // 画面。外から来た文字（曲名・動画の題・チャンネル）は全部 textContent／テキストノードで入れる（HTML として解釈させる書き方を使わない）
 import {
+  YEAR_PREFIX, YEAR_BANDS, yearBand, parseYearInput,
   STAGES, RATE_CHOICES, PART_OPTIONS, PART_SHORT, STORAGE_KEY, DEMO_STORAGE_KEY, API_KEY_STORAGE_KEY,
   stageLabel, nextStage, prevStage, songsInStage, matchesQuery, countByStage,
   setStage, moveStage, reorderInStage, updateSong, removeSong, parseTags, splitParts, joinParts, knownArtists, practicedLabel,
@@ -10,7 +11,8 @@ import {
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
-import { addSongAndSearch, findVideo, chooseVideo } from './actions.js';
+import { addSongAndSearch, findVideo, chooseVideo, findYear, touchYearSearch } from './actions.js';
+import { searchReleaseYear } from './itunes.js';
 import { createPractice } from './practice.js';
 import { createFakePlayer, createYouTubePlayer } from './player.js';
 import { classifyGesture, settleSwipe, clampSwipe, dropIndex, bindPartPress } from './gesture.js';
@@ -42,6 +44,8 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
 const search = DEMO
   ? (song) => fakeSearch(song)
   : (song) => searchVideos({ key: store.getApiKey(), title: song.title, artist: song.artist });
+
+const searchYear = DEMO ? async () => null : (song) => searchReleaseYear({ title: song.title, artist: song.artist });
 
 // ---------- 小さな道具 ----------
 
@@ -271,7 +275,8 @@ function rowEl(song, rows) {
     thumbEl(song.video),
     el('div', { class: 'texts' },
       el('div', { class: 't1-row' }, song.artist ? el('span', { class: 'row-artist', text: song.artist }) : null,
-        el('div', { class: 't1', text: song.title })),
+        el('div', { class: 't1', text: song.title }),
+        song.year === null ? null : el('small', { class: 'row-year', text: song.year })),
       rowNote(song) ? el('div', { class: 't2', text: rowNote(song) }) : null),
     state.editing ? handle : el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
   wrap.append(leftActs, rightActs, content);
@@ -394,11 +399,11 @@ function writeJson(key, v) {
 }
 function loadTagFilter() {
   const v = readJson(FILTER_KEY);
-  return Array.isArray(v) ? v.filter((t) => typeof t === 'string') : [];
+  return Array.isArray(v) ? v.filter((t) => typeof t === 'string' && !t.startsWith(YEAR_PREFIX)) : [];
 }
 function setTagFilter(list) {
   state.tags = list;
-  writeJson(FILTER_KEY, list);
+  writeJson(FILTER_KEY, list.filter((t) => !t.startsWith(YEAR_PREFIX)));
   renderList();
 }
 function setKinds(kinds) {
@@ -415,22 +420,25 @@ const viewSongs = () => state.songs.map((s) => withAutoTags(s, state.artistInfo)
 
 // 一覧の上: 「すべて」と種類のボタン（Group・Generation・Genre・Artist…）。種類を押すと、その中のタグが下に開く。
 // 同じ種類の中はどれか、種類どうしは全部に当てはまる曲を出す
+const FILTER_KINDS = [...TAG_KINDS, { id: 'year', en: 'Year' }];
 let openKind = '';
 function renderTagFilter() {
   const box = document.getElementById('tag-filter');
   if (!box) return;
   const tags = tagList(viewSongs(), state.kinds);
   const artists = artistList(state.songs).map((a) => ARTIST_PREFIX + a);
-  const keys = [...tags, ...artists];
+  const years = YEAR_BANDS.filter((band) => state.songs.some((s) => yearBand(s.year) === band)).map((band) => YEAR_PREFIX + band);
+  const keys = [...tags, ...artists, ...years];
   state.tags = state.tags.filter((t) => keys.includes(t));
   box.textContent = '';
   box.hidden = keys.length === 0;
   if (!keys.length) return;
   const byKind = {};
   for (const k of TAG_KINDS) byKind[k.id] = k.id === 'artist' ? artists : tags.filter((x) => kindOf(x, state.kinds) === k.id);
-  const kinds = TAG_KINDS.filter((k) => byKind[k.id].length);
+  byKind.year = years;
+  const kinds = FILTER_KINDS.filter((k) => byKind[k.id].length);
   if (openKind && !byKind[openKind]?.length) openKind = '';
-  const label = (key) => (key.startsWith(ARTIST_PREFIX) ? key.slice(ARTIST_PREFIX.length) : key);
+  const label = (key) => key.startsWith(YEAR_PREFIX) ? key.slice(YEAR_PREFIX.length) : (key.startsWith(ARTIST_PREFIX) ? key.slice(ARTIST_PREFIX.length) : key);
   const toggle = (key) => { const on = state.tags.includes(key); setTagFilter(on ? state.tags.filter((x) => x !== key) : [...state.tags, key]); };
   const top = el('div', { class: 'chips filter-kinds' },
     el('button', { type: 'button', class: `chip ${state.tags.length === 0 ? 'on' : ''}`, 'aria-pressed': state.tags.length === 0 ? 'true' : 'false', onclick: () => { openKind = ''; setTagFilter([]); } }, 'すべて'),
@@ -445,7 +453,7 @@ function renderTagFilter() {
   box.append(top);
   // 開いた種類のタグは、下の曲がずれないよう、ボタンの下に浮かせた小さな窓に出す
   if (openKind) {
-    box.append(el('div', { class: 'chips filter-panel', role: 'dialog', 'aria-label': `${TAG_KINDS.find((k) => k.id === openKind).en} で絞る` },
+    box.append(el('div', { class: 'chips filter-panel', role: 'dialog', 'aria-label': `${FILTER_KINDS.find((k) => k.id === openKind).en} で絞る` },
       byKind[openKind].map((key) => el('button', {
         type: 'button', class: `chip k-${openKind} ${state.tags.includes(key) ? 'on' : ''}`, 'aria-pressed': state.tags.includes(key) ? 'true' : 'false',
         onclick: () => toggle(key),
@@ -640,7 +648,8 @@ function openAdd() {
     sheet.close();
     let addedId = null;
     const r = await addSongAndSearch(state, input, {
-      search,
+      search, searchYear,
+      onYear: (id) => { renderList(); refreshSongView(id); },
       save: () => persist(),
       onAdded: (song) => {
         addedId = song.id;
@@ -697,6 +706,7 @@ function openSong(id) {
     if (!sheet.wrap.isConnected) return;
     if (videoBox.classList.contains('is-empty')) mountVideo();
     else renderVideoCells();
+    syncYearField();
   }
   openSongViews.set(id, refreshView);
 
@@ -1100,21 +1110,50 @@ function openSong(id) {
     return a;
   }
 
+  let yearInput = null, yearButton = null;
+  function syncYearField() {
+    if (!get() || !yearInput) return;
+    if (!yearInput.isEditing()) yearInput.value = get().year ?? '';
+    yearButton.hidden = get().year !== null;
+  }
+
   function renderDetails() {
     details.textContent = '';
     const song = get();
     if (!song) return;
     const title = el('input', { class: 'field-input', type: 'text', value: song.title, autocomplete: 'off' });
+    title.addEventListener('input', () => touchYearSearch(state, id));
     title.addEventListener('change', () => {
+      touchYearSearch(state, id);
       if (!title.value.trim()) { title.value = get().title; toast('曲名は空にできません'); return; }
       save({ title: title.value });
       sheet.titleEl.textContent = get().title;
     });
     const artist = el('input', { class: 'field-input', type: 'text', value: song.artist, placeholder: '任意', autocomplete: 'off' });
-    artist.addEventListener('change', () => save({ artist: artist.value }));
+    artist.addEventListener('input', () => touchYearSearch(state, id));
+    artist.addEventListener('change', () => { touchYearSearch(state, id); save({ artist: artist.value }); });
     let tagChipsBox = null;
-    const pickedArtists = artistChips(artist, (v) => { save({ artist: v }); if (tagChipsBox && tagChipsBox.redraw) tagChipsBox.redraw(); });
+    const pickedArtists = artistChips(artist, (v) => { touchYearSearch(state, id); save({ artist: v }); if (tagChipsBox && tagChipsBox.redraw) tagChipsBox.redraw(); });
     const artistCell = pickedArtists ? el('div', { class: 'cell chips-cell' }, pickedArtists) : null;
+    yearInput = el('input', { class: 'field-input release-year', type: 'text', inputmode: 'numeric', value: song.year ?? '', 'aria-label': 'リリース年', placeholder: '年なし' });
+    let yearDirty = false;
+    yearInput.addEventListener('input', () => { yearDirty = true; touchYearSearch(state, id); });
+    yearInput.isEditing = () => yearDirty;
+    yearInput.addEventListener('change', () => {
+      touchYearSearch(state, id);
+      yearDirty = false;
+      const year = parseYearInput(yearInput.value);
+      if (year !== undefined) save({ year });
+      syncYearField();
+    });
+    yearButton = el('button', { type: 'button', class: 'year-search', hidden: song.year !== null, onclick: async () => {
+      yearButton.disabled = true;
+      const year = await findYear(state, id, { searchYear, save: () => persist(), onYear: () => { renderList(); syncYearField(); } });
+      yearButton.disabled = false;
+      if (year === null && get()?.year === null) toast('見つかりませんでした');
+    } }, '探す');
+    const yearCell = el('div', { class: 'cell year-cell' }, fieldCell('リリース年', yearInput), yearButton);
+
     const stage = stageSelect(song.stage);
     stage.addEventListener('change', () => {
       state.songs = setStage(state.songs, id, stage.value);
@@ -1133,7 +1172,7 @@ function openSong(id) {
     const groups = [
       el('div', { class: 'sec', text: 'Details' }),
       el('div', { class: 'list' }, fieldCell('Title', title), el('label', { class: 'cell field' }, note), fieldCell('Status', stage)),
-      el('div', { class: 'list' }, fieldCell('Artist', artist), artistCell, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChipsBox)),
+      el('div', { class: 'list' }, fieldCell('Artist', artist), artistCell, yearCell, fieldCell('Tags', tags), el('div', { class: 'cell chips-cell' }, tagChipsBox)),
       el('div', { class: 'sec', text: 'Parts' }),
       el('div', { class: 'list' }, el('div', { class: 'cell chips-cell' }, parts.el)),
     ];
@@ -1338,7 +1377,7 @@ async function importFile(file) {
   const same = countFillTargets(state.songs, r.songs);
   openAlert({
     title: `${r.songs.length} 曲を読み込みます`,
-    message: `${lines}${r.skipped ? `\n形の合わない ${r.skipped} 行は飛ばします` : ''}\n今の ${state.songs.length} 曲に足すか、置き換えるかを選んでください${same ? `\n「同じ曲名に足す」は、今ある同じ曲名の ${same} 曲に、アーティスト（空のときだけ）とタグを足します` : ''}`,
+    message: `${lines}${r.skipped ? `\n形の合わない ${r.skipped} 行は飛ばします` : ''}\n今の ${state.songs.length} 曲に足すか、置き換えるかを選んでください${same ? `\n「同じ曲名に足す」は、今ある同じ曲名の ${same} 曲に、アーティストと年（空のときだけ）とタグを足します` : ''}`,
     buttons: [
       same ? { label: `同じ曲名の ${same} 曲に足す`, onClick: () => doFill() } : null,
       { label: '追加する', onClick: () => doImport('add') },
@@ -1360,7 +1399,7 @@ async function importFile(file) {
       return;
     }
     renderList();
-    toast(`${f.filled} 曲にアーティスト・タグを足しました`);
+    toast(`${f.filled} 曲にアーティスト・タグ・年を足しました`);
   }
   function doImport(mode) {
     mergeKinds();

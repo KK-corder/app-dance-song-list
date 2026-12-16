@@ -358,6 +358,7 @@ test('設定: キーを入れると伏せ字で出て、書き出しには入ら
 function delayedSearchFetch(ms, counter) {
   return function (url) {
     if (this !== undefined && this !== globalThis) throw new TypeError('Can only call Window.fetch on instances of Window');
+    if (String(url).startsWith('https://itunes.apple.com/')) return Promise.resolve({ ok: true, json: async () => ({ results: [] }) });
     counter.n += 1;
     const id = `CCCCCCCCCC${counter.n}`;
     return new Promise((r) => setTimeout(() => r({ status: 200, ok: true, json: async () => ({ items: [{ id: { videoId: id }, snippet: { title: 't', channelTitle: 'c' } }] }) }), ms));
@@ -563,7 +564,7 @@ test('デモ: 一覧の上のタグを押すと、そのタグの曲だけ（2 �
   const kindBtn = (k) => $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === k);
   const panel = () => $$('#tag-filter .filter-panel .chip');
   const pick = (k, text) => { if (kindBtn(k).getAttribute('aria-expanded') !== 'true') kindBtn(k).click(); panel().find((c) => c.textContent === text).click(); };
-  assert.deepEqual($$('#tag-filter .filter-kinds .chip').map((c) => c.textContent.replace(/ [▾▴]$/, '')), ['すべて', 'Group', 'Generation', 'Genre', 'Artist', 'Memory']);
+  assert.deepEqual($$('#tag-filter .filter-kinds .chip').map((c) => c.textContent.replace(/ [▾▴]$/, '')), ['すべて', 'Group', 'Generation', 'Genre', 'Artist', 'Memory', 'Year']);
   assert.equal(panel().length, 0, '最初は閉じている');
   assert.ok(!chips().some((c) => c.textContent === 'タグなし'));
   kindBtn('gen').click();
@@ -659,7 +660,7 @@ test('読み込み: 同じ曲名の曲に、アーティストとタグだけを
   assert.equal(songs.length, 2);
   assert.equal(songs[0].artist, 'NewJeans');
   assert.deepEqual(songs[0].tags, ['mob', 'girls']);
-  assert.match($('#toast').textContent, /1 曲にアーティスト・タグを足しました/);
+  assert.match($('#toast').textContent, /1 曲にアーティスト・タグ・年を足しました/);
 });
 
 test('取り込んだ要らないタグ（Choreo・mobHP・スタジオ・エモゼミ）は、開いたときに 1 回だけ外す', async () => {
@@ -1008,4 +1009,124 @@ test('帯の画面: 比率・再生位置・境目・長押し・追加削除・
   player.getDuration = getDuration; await wait(270);
   assert.equal(segments().length, 3);
   assert.ok(sheet.querySelectorAll('.mark-chips button').every((b) => !b.disabled));
+});
+
+test('年: 年代OR・タグ/アーティストAND・段階件数・再起動で年代だけ外す', async (t) => {
+  const storage = memoryStorage({ [DEMO_STORAGE_KEY]: JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'A', artist: 'X', year: 2018, tags: ['girls'], stage: 'next' },
+    { id: 'b', title: 'B', artist: 'X', year: 2024, tags: ['girls'], stage: 'want' },
+    { id: 'c', title: 'C', artist: 'X', tags: ['girls'], stage: 'next' },
+    { id: 'd', title: 'D', artist: 'Y', year: 2018, tags: ['boys'], stage: 'next' },
+  ] }) });
+  await boot({ storage }); t.after(closeAllSheets);
+  const kind = (name) => $$('#tag-filter .kind-btn').find((b) => b.dataset.kind === name).click();
+  const pick = (name) => $$('#tag-filter .filter-panel .chip').find((b) => b.textContent === name).click();
+  kind('year');
+  assert.deepEqual($$('#tag-filter .filter-panel .chip').map((b) => b.textContent), ['2016〜2019', '2023〜', '年なし']);
+  pick('2016〜2019'); pick('2023〜');
+  assert.deepEqual(segCounts(), [1, 2, 0]);
+  kind('group'); pick('girls'); kind('artist'); pick('X');
+  assert.deepEqual(segCounts(), [1, 1, 0]); assert.deepEqual(rowTitles(), ['A']);
+  assert.equal($('.row-year').textContent, '2018');
+  assert.ok(!storage.getItem('dance-song-list-demo-filter').includes('year:'));
+  await boot({ storage });
+  assert.deepEqual(segCounts(), [1, 2, 0]); assert.deepEqual(rowTitles(), ['A', 'C']);
+  kind('year'); pick('年なし'); assert.deepEqual(rowTitles(), ['C']); assert.equal($$('.row-year').length, 0);
+});
+
+test('年: 詳細の編集/不正値復元/消去/探す失敗・デモ通信なし・追加欄なし', async (t) => {
+  let calls = 0;
+  const storage = memoryStorage();
+  await boot({ storage, fetch: () => { calls++; throw Error('通信禁止'); } }); t.after(closeAllSheets);
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY));
+  assert.ok(raw.songs.some((s) => s.year !== null)); assert.ok(raw.songs.some((s) => s.year === null));
+  $('#add-button').click(); assert.equal(topSheet().querySelector('.release-year'), null); await closeAllSheets();
+  clickStage('next'); $$('.swipe')[0].querySelector('.row-content').click();
+  const sheet = topSheet(), input = sheet.querySelector('.release-year'), button = sheet.querySelector('.year-search');
+  assert.equal(input.getAttribute('inputmode'), 'numeric');
+  const id = $$('.swipe')[0].dataset.id;
+  const saved = () => JSON.parse(storage.getItem(DEMO_STORAGE_KEY)).songs.find((s) => s.id === id).year;
+  const edit = (value) => { input.value = value; input.dispatchEvent(new FakeEvent('input')); input.dispatchEvent(new FakeEvent('change')); };
+  edit('2019'); assert.equal(saved(), 2019); assert.equal(button.hidden, true);
+  for (const value of ['1949', String(new Date().getFullYear() + 2), '2019.5', 'abc', '019']) { edit(value); assert.equal(saved(), 2019); assert.equal(String(input.value), '2019'); }
+  edit(''); assert.equal(saved(), null); assert.equal(button.hidden, false);
+  button.click(); await wait(5); assert.equal(saved(), null); assert.match($('#toast').textContent, /見つかりませんでした/);
+  assert.equal(calls, 0);
+});
+
+test('年: 本番配線を偽fetchで通し、詳細を開くだけでは取得せず、追加時は動画を先に表示する', async (t) => {
+  let resolveYear; let itunesCalls = 0;
+  const pending = new Promise((resolve) => { resolveYear = resolve; });
+  const storage = memoryStorage({ [API_KEY_STORAGE_KEY]: 'fake', [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'old', title: 'Old', stage: 'next', video: { id: 'demo0000001' } }] }) });
+  const fetch = async (url) => {
+    if (String(url).startsWith('https://itunes.apple.com/')) { itunesCalls++; return pending; }
+    return { ok: true, json: async () => ({ items: [{ id: { videoId: 'demo0000002' }, snippet: { title: 'Video', channelTitle: 'Demo' } }] }) };
+  };
+  await boot({ search: '', storage, fetch }); t.after(closeAllSheets);
+  $$('.swipe')[0].querySelector('.row-content').click(); await wait(5); assert.equal(itunesCalls, 0); await closeAllSheets();
+  const { btn } = await addViaSheet('New Song'); btn.click(); await wait(30);
+  assert.equal(itunesCalls, 1);
+  let added = JSON.parse(storage.getItem(STORAGE_KEY)).songs.find((s) => s.title === 'New Song');
+  assert.equal(added.video.id, 'demo0000002'); assert.equal(added.year, null);
+  $$('.swipe').find((r) => r.dataset.id === added.id).querySelector('.row-content').click(); await wait(5);
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'New Song', releaseDate: '2019-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  added = JSON.parse(storage.getItem(STORAGE_KEY)).songs.find((s) => s.id === added.id);
+  assert.equal(added.year, 2019); assert.equal(String(topSheet().querySelector('.release-year').value), '2019');
+  assert.equal(topSheet().querySelector('.year-search').hidden, true);
+});
+
+test('年: 追加の取得中に年を入力/消去・タイトル/アーティスト変更すると自動結果を捨てる', async (t) => {
+  t.after(closeAllSheets);
+  for (const mode of ['year', 'clear', 'title', 'artist']) {
+    let resolveYear, resolveVideo;
+    const yearResponse = new Promise((r) => { resolveYear = r; });
+    const videoResponse = new Promise((r) => { resolveVideo = r; });
+    const storage = memoryStorage({ [API_KEY_STORAGE_KEY]: 'fake' });
+    await boot({ search: '', storage, fetch: (url) => String(url).startsWith('https://itunes.apple.com/') ? yearResponse : videoResponse });
+    const { btn } = await addViaSheet('Race Year'); btn.click(); await wait(5);
+    $$('.swipe')[0].querySelector('.row-content').click();
+    const sheet = topSheet();
+    const field = mode === 'title' ? sheet.querySelectorAll('.field-input')[0] : mode === 'artist' ? sheet.querySelectorAll('.field-input').find((n) => n.getAttribute('placeholder') === '任意') : sheet.querySelector('.release-year');
+    field.value = mode === 'title' || mode === 'artist' ? 'Changed' : '2021';
+    field.dispatchEvent(new FakeEvent('input'));
+    // 動画が先に返って画面更新されても、未確定の入力を消さない。
+    resolveVideo({ ok: true, json: async () => ({ items: [{ id: { videoId: 'demo0000001' }, snippet: {} }] }) });
+    await wait(5);
+    assert.equal(String(field.value), mode === 'title' || mode === 'artist' ? 'Changed' : '2021');
+    field.dispatchEvent(new FakeEvent('change'));
+    if (mode === 'clear') { field.value = ''; field.dispatchEvent(new FakeEvent('input')); field.dispatchEvent(new FakeEvent('change')); }
+    resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Race Year', releaseDate: '2018-01-01T00:00:00Z' }] }) });
+    await wait(5);
+    const song = JSON.parse(storage.getItem(STORAGE_KEY)).songs[0];
+    assert.equal(song.year, mode === 'year' ? 2021 : null, mode);
+    assert.equal(song.video.id, 'demo0000001');
+    await closeAllSheets();
+  }
+});
+
+test('年: 既存曲の探すボタンは年だけを取得して保存・表示する', async (t) => {
+  let calls = 0;
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', artist: 'Artist', stage: 'next' }] }) });
+  await boot({ search: '', storage, fetch: async (url) => {
+    calls++; assert.ok(String(url).startsWith('https://itunes.apple.com/'));
+    return { ok: true, json: async () => ({ results: [{ trackName: 'Song', artistName: 'Artist', releaseDate: '2016-01-01T00:00:00Z' }] }) };
+  } }); t.after(closeAllSheets);
+  $$('.swipe')[0].querySelector('.row-content').click(); assert.equal(calls, 0);
+  topSheet().querySelector('.year-search').click(); await wait(5);
+  assert.equal(calls, 1); assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs[0].year, 2016);
+  assert.equal(String(topSheet().querySelector('.release-year').value), '2016'); assert.equal($('.row-year').textContent, '2016');
+});
+
+test('年: 年だけの読み込みでも確認2種類・変更2曲と表示し、既存年を維持する', async () => {
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'Idol', stage: 'next' }, { id: 'b', title: 'Idol', stage: 'next' }, { id: 'c', title: 'DNA', year: 2017, stage: 'next' },
+  ] }) });
+  await boot({ search: '', storage });
+  const input = $('#import-input');
+  input.files = [{ text: async () => JSON.stringify([{ title: 'Idol', year: 2018 }, { title: 'DNA', year: 2016 }]) }];
+  input.dispatchEvent(new FakeEvent('change', { target: input })); await wait(5);
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '同じ曲名の 2 曲に足す').click();
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.map((s) => s.year), [2018, 2018, 2017]);
+  assert.match($('#toast').textContent, /2 曲にアーティスト・タグ・年を足しました/);
 });

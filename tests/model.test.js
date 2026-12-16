@@ -193,7 +193,7 @@ test('書き出した JSON に API キーが入っていない', () => {
   assert.equal(data.version, 1);
   assert.equal(data.exportedAt, NOW);
   assert.equal(data.songs.length, 12);
-  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'marks', 'practicedAt', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video'].sort());
+  assert.deepEqual(Object.keys(data.songs[0]).sort(), ['artist', 'candidates', 'createdAt', 'id', 'loop', 'mirror', 'note', 'order', 'parts', 'postUrl', 'myVideo', 'marks', 'practicedAt', 'rate', 'stage', 'tags', 'title', 'updatedAt', 'video', 'year'].sort());
 });
 
 test('書き出し→読み込みで同じ曲に戻る', () => {

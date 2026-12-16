@@ -1,16 +1,17 @@
 // 曲を足す・振り動画を付ける流れ（画面から呼ぶ。DOM を使わない）
-import { createSong, updateSong } from './model.js';
+import { createSong, updateSong, normalizeYear } from './model.js';
 
 // 検索待ちの間の手動選択を覚える。同じ動画に戻した場合も上書きしない。
 const pendingSearches = new Set();
 
 // state: { songs }。曲を足して保存してから探す。探すのに失敗しても曲は残る
-export async function addSongAndSearch(state, input, { search, save, now, makeId, onAdded } = {}) {
+export async function addSongAndSearch(state, input, { search, save, now, makeId, onAdded, searchYear, onYear } = {}) {
   const song = createSong(state.songs, input, { now, makeId });
   if (!song) return { song: null, message: '曲名を入れてください' };
   state.songs = [...state.songs, song];
   if (save) save(state.songs);
   if (onAdded) onAdded(song);
+  if (searchYear) void findYear(state, song.id, { searchYear, save, now, onYear });
   const found = await findVideo(state, song.id, { search, save, now });
   return { song: state.songs.find((s) => s.id === song.id), message: found.message, ok: found.ok };
 }
@@ -50,4 +51,30 @@ export function chooseVideo(songs, id, video, now) {
     if (pending.id === id && pending.state.songs.includes(cur)) pending.manuallyChanged = true;
   }
   return updateSong(songs, id, { video, loop: null }, now);
+}
+
+// 入力して元に戻した操作も、検索中の明示的な変更として覚える。
+const pendingYears = new Set();
+export function touchYearSearch(state, id) {
+  for (const pending of pendingYears) if (pending.state === state && pending.id === id) pending.changed = true;
+}
+
+export async function findYear(state, id, { searchYear, save, now, onYear } = {}) {
+  const song = state.songs.find((s) => s.id === id);
+  if (!song || song.year != null) return null;
+  const pending = { state, id, changed: false };
+  pendingYears.add(pending);
+  try {
+    const year = normalizeYear(await searchYear(song));
+    const current = state.songs.find((s) => s.id === id);
+    if (year === null || !current || pending.changed || current.year != null || current.title !== song.title || current.artist !== song.artist) return null;
+    state.songs = updateSong(state.songs, id, { year }, now);
+    if (save) save(state.songs);
+    if (onYear) onYear(id);
+    return year;
+  } catch {
+    return null;
+  } finally {
+    pendingYears.delete(pending);
+  }
 }

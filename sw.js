@@ -1,7 +1,7 @@
 // アプリの殻（同じ場所の HTML・CSS・JS・アイコン）だけをキャッシュする。
 // youtube.com・googleapis.com・ytimg.com などの外の通信は横取りしない（respondWith を呼ばない）。
 // 殻を変えたら CACHE_NAME の数字を上げる。殻は「つながっていれば新しいもの、つながらなければキャッシュ」
-const CACHE_NAME = 'dance-song-list-shell-v24';
+const CACHE_NAME = 'dance-song-list-shell-v25';
 const SHELL = [
   './',
   'index.html',
@@ -12,6 +12,7 @@ const SHELL = [
   'js/storage.js',
   'js/youtube.js',
   'js/actions.js',
+  'js/itunes.js',
   'js/practice.js',
   'js/player.js',
   'js/gesture.js',

@@ -31,6 +31,26 @@ export function shortParts(parts) {
   return splitParts(parts).map((p) => PART_SHORT[p] || p).join('・');
 }
 
+export function normalizeYear(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && !/^\d+$/.test(value.trim())) return null;
+  const year = Number(value);
+  return Number.isInteger(year) && year >= 1950 && year <= new Date().getFullYear() + 1 ? year : null;
+}
+
+// undefined は不正な入力（元の値を維持）、null は空にする入力。
+export function parseYearInput(value) {
+  if (value === '') return null;
+  return /^\d{4}$/.test(value) ? normalizeYear(value) ?? undefined : undefined;
+}
+
+export const YEAR_PREFIX = '\u0001year:';
+export const YEAR_BANDS = ['〜2015', '2016〜2019', '2020〜2022', '2023〜', '年なし'];
+export function yearBand(value) {
+  const year = normalizeYear(value);
+  return YEAR_BANDS[year === null ? 4 : year <= 2015 ? 0 : year <= 2019 ? 1 : year <= 2022 ? 2 : 3];
+}
+
 export function normalizeRate(v) {
   const r = Number(v);
   if (!Number.isFinite(r) || r < RATE_MIN - 1e-9 || r > RATE_MAX + 1e-9) return 1;
@@ -187,6 +207,7 @@ export function normalizeSong(raw, { now = new Date().toISOString(), makeId = ne
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeId(),
     title,
     artist: str(raw.artist),
+    year: normalizeYear(raw.year),
     stage,
     tags: parseTags(raw.tags),
     parts: joinParts(str(raw.parts)),
@@ -321,7 +342,7 @@ export function removeSong(songs, id) {
 
 export function buildExport(songs, now = new Date().toISOString(), tagKinds = {}, artistInfo = {}) {
   // 曲のデータだけを入れる（API キーは別の保存キーにあり、ここには来ない）
-  const allowed = ['id', 'title', 'artist', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt', 'practicedAt'];
+  const allowed = ['id', 'title', 'artist', 'year', 'stage', 'tags', 'parts', 'note', 'video', 'candidates', 'rate', 'mirror', 'loop', 'marks', 'postUrl', 'myVideo', 'order', 'createdAt', 'updatedAt', 'practicedAt'];
   return {
     version: DATA_VERSION,
     exportedAt: now,
@@ -450,6 +471,9 @@ export function artistList(songs) {
 // 絞り込み: 同じ種類の中はどれか 1 つ（girls か boys）、種類どうしは全部（girls かつ hiphop）
 export function hasAllTags(song, picked, kinds = {}) {
   if (!picked || !picked.length) return true;
+  const years = picked.filter((p) => p.startsWith(YEAR_PREFIX));
+  if (years.length && !years.includes(YEAR_PREFIX + yearBand(song.year))) return false;
+  picked = picked.filter((p) => !p.startsWith(YEAR_PREFIX));
   const tags = song.tags || [];
   if (picked.includes(NO_TAG)) return tags.length === 0;
   const groups = new Map();
@@ -483,9 +507,10 @@ export function applyFill(existing, imported, now = new Date().toISOString()) {
     if (!src) return s;
     const artist = (s.artist || '').trim() ? s.artist : (src.artist || '').trim();
     const tags = parseTags([...(s.tags || []), ...(src.tags || [])]);
-    if (artist === s.artist && tags.length === (s.tags || []).length) return s;
+    const year = normalizeYear(s.year) ?? normalizeYear(src.year);
+    if (artist === s.artist && tags.length === (s.tags || []).length && year === normalizeYear(s.year)) return s;
     filled += 1;
-    return { ...s, artist, tags, updatedAt: now };
+    return { ...s, artist, tags, year, updatedAt: now };
   });
   return { songs, filled };
 }

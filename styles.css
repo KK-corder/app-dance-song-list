@@ -348,3 +348,11 @@ html.video-full, html.video-full body { overflow: hidden; }
 .mark-edit-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
 .mark-chips button:disabled { opacity: .4; }
 .artist-new { color: var(--label2); font-size: 13px; }
+
+/* 年は縮めず、曲名の方を省略する。 */
+.t1-row .row-year { order: 2; flex: 0 0 auto; color: var(--label2); font-size: 13px; }
+.year-cell { gap: 8px; }
+.year-cell > .field { flex: 1; min-width: 0; padding: 0; }
+.year-search { flex: 0 0 auto; min-width: 44px; min-height: 44px; color: var(--blue); }
+
+.k-year { --k: var(--gray); }

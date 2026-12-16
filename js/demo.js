@@ -32,6 +32,7 @@ export function demoSongs(now = new Date().toISOString()) {
       id: `demo-${i + 1}`,
       title,
       artist,
+      year: [2015, 2018, null, 2020, null, 2024][i % 6],
       stage,
       tags,
       parts,
