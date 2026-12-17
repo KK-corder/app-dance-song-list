@@ -1130,3 +1130,144 @@ test('年: 年だけの読み込みでも確認2種類・変更2曲と表示し�
   assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.map((s) => s.year), [2018, 2018, 2017]);
   assert.match($('#toast').textContent, /2 曲にアーティスト・タグ・年を足しました/);
 });
+
+test('一括年検索: デモの設定→進捗→閉じて再表示→完了まで通信なし', async (t) => {
+  let calls = 0;
+  await boot({ fetch: () => { calls++; throw Error('デモで通信しない'); } });
+  t.after(closeAllSheets);
+  $('#settings-button').click();
+  const button = () => topSheet().querySelector('[data-bulk-year]');
+  assert.equal(button().textContent, '年のない曲の年を探す（4 曲）');
+  assert.match(topSheet().textContent, /4 曲で約 1 分/);
+  button().click();
+  assert.equal(button().textContent, '止める');
+  assert.match(topSheet().textContent, /探しています 0 \/ 4（入った 0）/);
+  await wait(5);
+  assert.match(topSheet().textContent, /探しています 1 \/ 4/);
+  topSheet().querySelector('.backdrop').click();
+  $('#settings-button').click();
+  assert.equal(button().textContent, '止める');
+  assert.match(topSheet().textContent, /探しています 1 \/ 4/);
+  await wait(700);
+  assert.equal(button().textContent, '年のない曲の年を探す（4 曲）');
+  assert.equal($('#toast').textContent, '4 曲のうち 0 曲に年を入れました。4 曲は見つかりませんでした');
+  assert.equal(calls, 0);
+});
+
+test('一括年検索: 0曲では無効、進行中の再クリックは停止になり二重開始しない', async (t) => {
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', year: 2018 }] }) });
+  await boot({ search: '', storage });
+  $('#settings-button').click();
+  assert.equal(topSheet().querySelector('[data-bulk-year]').disabled, true);
+  assert.match(topSheet().textContent, /年のない曲はありません/);
+  await closeAllSheets();
+
+  let calls = 0; let resolveYear;
+  const emptyYears = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [
+    { id: 'a', title: 'Song', stage: 'next' }, { id: 'b', title: 'Z Song', stage: 'next' },
+  ] }) });
+  await boot({ search: '', storage: emptyYears, fetch: () => { calls++; return new Promise((r) => { resolveYear = r; }); } });
+  t.after(closeAllSheets);
+  $('#settings-button').click();
+  const button = () => topSheet().querySelector('[data-bulk-year]');
+  button().click(); button().click();
+  assert.equal(button().disabled, true);
+  assert.equal(calls, 1);
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Song', releaseDate: '2018-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  assert.equal(calls, 1);
+  assert.equal(button().textContent, '年のない曲の年を探す（1 曲）');
+  assert.match($('#toast').textContent, /2 曲のうち 1 曲に年を入れました。0 曲は見つかりませんでした。停止しました（未処理 1 曲）/);
+  assert.deepEqual(JSON.parse(emptyYears.getItem(STORAGE_KEY)).songs.map((s) => s.year), [2018, null]);
+  assert.equal($('.row-year').textContent, '2018');
+});
+
+test('一括年検索: 読み込みの置き換え後に古い返事を保存しない', async (t) => {
+  let calls = 0; let resolveYear;
+  const rows = [{ id: 'a', title: 'Song', stage: 'next' }, { id: 'b', title: 'Z Song', stage: 'next' }];
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: rows }) });
+  await boot({ search: '', storage, fetch: () => { calls++; return new Promise((r) => { resolveYear = r; }); } });
+  t.after(closeAllSheets);
+  $('#settings-button').click(); topSheet().querySelector('[data-bulk-year]').click();
+  const input = $('#import-input');
+  input.files = [{ text: async () => JSON.stringify(rows) }];
+  input.dispatchEvent(new FakeEvent('change', { target: input })); await wait(5);
+  $('.alert').querySelectorAll('.alert-btn').find((b) => b.textContent === '置き換える').click();
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Song', releaseDate: '2018-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  assert.equal(calls, 1);
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).songs.map((s) => s.year), [null, null]);
+});
+
+test('年 fix-1: 一括の返事で開いている詳細の年と探すを更新する', async (t) => {
+  let resolveYear;
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', stage: 'next' }] }) });
+  await boot({ search: '', storage, fetch: () => new Promise((r) => { resolveYear = r; }) });
+  t.after(closeAllSheets);
+  $('#settings-button').click(); topSheet().querySelector('[data-bulk-year]').click();
+  await closeAllSheets();
+  $('.row-content').click();
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Song', releaseDate: '2018-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  assert.equal(String(topSheet().querySelector('.release-year').value), '2018');
+  assert.equal(topSheet().querySelector('.year-search').hidden, true);
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs[0].year, 2018);
+});
+
+test('年 fix-1: 個別の返事は閉じて開き直した詳細に反映する', async (t) => {
+  let resolveYear;
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', stage: 'next' }] }) });
+  await boot({ search: '', storage, fetch: () => new Promise((r) => { resolveYear = r; }) });
+  t.after(closeAllSheets);
+  $('.row-content').click(); topSheet().querySelector('.year-search').click();
+  const oldInput = topSheet().querySelector('.release-year');
+  await closeAllSheets(); $('.row-content').click();
+  assert.notEqual(topSheet().querySelector('.release-year'), oldInput);
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Song', releaseDate: '2016-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  assert.equal(String(topSheet().querySelector('.release-year').value), '2016');
+  assert.equal(topSheet().querySelector('.year-search').hidden, true);
+});
+
+test('年 fix-1: 一括中は個別を無効にして同時数1、未検出で終了すると再び押せる', async (t) => {
+  let resolveYear; let requests = 0; let active = 0; let maxActive = 0;
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', stage: 'next' }] }) });
+  await boot({ search: '', storage, fetch: () => {
+    requests++; maxActive = Math.max(maxActive, ++active);
+    return new Promise((r) => { resolveYear = () => { active--; r({ ok: true, json: async () => ({ results: [] }) }); }; });
+  } });
+  t.after(closeAllSheets);
+  // 既に開いている詳細にも開始・停止の状態が届く。
+  $('.row-content').click(); const sheet = topSheet();
+  $('#settings-button').click(); topSheet().querySelector('[data-bulk-year]').click();
+  assert.equal(sheet.querySelector('.year-search').disabled, true);
+  topSheet().querySelector('.backdrop').click();
+  await closeAllSheets(); $('.row-content').click();
+  const button = topSheet().querySelector('.year-search');
+  assert.equal(button.disabled, true);
+  assert.equal(topSheet().querySelector('.year-search-status').hidden, false);
+  assert.equal(topSheet().querySelector('.year-search-status').textContent, 'まとめて探しています');
+  button.click(); assert.equal(requests, 1);
+  resolveYear(); await wait(5);
+  assert.equal(button.disabled, false); assert.equal(button.hidden, false);
+  assert.equal(topSheet().querySelector('.year-search-status').hidden, true);
+  button.click(); assert.equal(requests, 2);
+  resolveYear(); await wait(5);
+  assert.equal(maxActive, 1);
+});
+
+test('年 fix-1: 一括の返事と終了通知は未確定の年入力を消さない', async (t) => {
+  let resolveYear;
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, songs: [{ id: 'a', title: 'Song', stage: 'next' }] }) });
+  await boot({ search: '', storage, fetch: () => new Promise((r) => { resolveYear = r; }) });
+  t.after(closeAllSheets);
+  $('#settings-button').click(); topSheet().querySelector('[data-bulk-year]').click();
+  await closeAllSheets(); $('.row-content').click();
+  const input = topSheet().querySelector('.release-year');
+  input.value = '20'; input.dispatchEvent(new FakeEvent('input'));
+  resolveYear({ ok: true, json: async () => ({ results: [{ trackName: 'Song', releaseDate: '2018-01-01T00:00:00Z' }] }) });
+  await wait(5);
+  assert.equal(input.value, '20');
+  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).songs[0].year ?? null, null);
+  assert.equal(topSheet().querySelector('.year-search').disabled, false);
+});

@@ -1,5 +1,5 @@
 // 曲を足す・振り動画を付ける流れ（画面から呼ぶ。DOM を使わない）
-import { createSong, updateSong, normalizeYear } from './model.js';
+import { createSong, updateSong, normalizeYear, STAGES, songsInStage, sortByArtist } from './model.js';
 
 // 検索待ちの間の手動選択を覚える。同じ動画に戻した場合も上書きしない。
 const pendingSearches = new Set();
@@ -77,4 +77,64 @@ export async function findYear(state, id, { searchYear, save, now, onYear } = {}
   } finally {
     pendingYears.delete(pending);
   }
+}
+
+export const YEAR_SEARCH_INTERVAL_MS = 3000;
+
+// 設定を閉じても生きる一括検索。待ち時間と検索はテストで差し替える。
+export function createBulkYearSearch(state, {
+  searchYear, save, now, onYear, onChange = () => {}, onDone = () => {},
+  intervalMs = YEAR_SEARCH_INTERVAL_MS,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  let progress = { running: false, stopping: false, total: 0, processed: 0, found: 0, missing: 0, skipped: 0 };
+  const snapshot = () => ({ ...progress });
+  const notify = () => onChange(snapshot());
+  function stop() {
+    if (!progress.running) return;
+    progress.stopping = true;
+    notify();
+  }
+  return {
+    snapshot,
+    stop,
+    beforeReplace() {
+      stop();
+      // 同じ id の曲が読み込まれても、置き換え前の返事を書き込まない。
+      for (const pending of pendingYears) if (pending.state === state) pending.changed = true;
+    },
+    async start() {
+      if (progress.running) return null;
+      const ids = STAGES.flatMap(({ id }) => sortByArtist(songsInStage(state.songs, id)))
+        .filter((song) => song.year === null).map((song) => song.id);
+      progress = { running: true, stopping: false, total: ids.length, processed: 0, found: 0, missing: 0, skipped: 0 };
+      notify();
+      let searched = false;
+      try {
+        for (const id of ids) {
+          if (progress.stopping) break;
+          let song = state.songs.find((s) => s.id === id);
+          if (song && song.year === null) {
+            if (searched) await wait(intervalMs);
+            if (progress.stopping) break;
+            // 待ち時間中の削除・手入力も反映する。
+            song = state.songs.find((s) => s.id === id);
+            if (song && song.year === null) {
+              const year = await findYear(state, id, { searchYear, save, now, onYear });
+              searched = true;
+              if (year !== null) progress.found++;
+              else progress.missing++;
+            } else progress.skipped++;
+          } else progress.skipped++;
+          progress.processed++;
+          notify();
+        }
+      } finally {
+        progress.running = false;
+        notify();
+        onDone(snapshot());
+      }
+      return snapshot();
+    },
+  };
 }

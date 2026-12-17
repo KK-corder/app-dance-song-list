@@ -11,7 +11,7 @@ import {
 } from './model.js';
 import { createStore, safeLocalStorage, brokenStorage, maskKey } from './storage.js';
 import { searchVideos, parseVideoId, thumbnailUrl, playerErrorMessage } from './youtube.js';
-import { addSongAndSearch, findVideo, chooseVideo, findYear, touchYearSearch } from './actions.js';
+import { addSongAndSearch, findVideo, chooseVideo, findYear, touchYearSearch, createBulkYearSearch, YEAR_SEARCH_INTERVAL_MS } from './actions.js';
 import { searchReleaseYear } from './itunes.js';
 import { createPractice } from './practice.js';
 import { createFakePlayer, createYouTubePlayer } from './player.js';
@@ -46,6 +46,20 @@ const search = DEMO
   : (song) => searchVideos({ key: store.getApiKey(), title: song.title, artist: song.artist });
 
 const searchYear = DEMO ? async () => null : (song) => searchReleaseYear({ title: song.title, artist: song.artist });
+let refreshYearSettings = null;
+const bulkYearSearch = createBulkYearSearch(state, {
+  searchYear, save: () => persist(), onYear: (id) => { renderList(); refreshSongView(id); },
+  intervalMs: DEMO ? 200 : YEAR_SEARCH_INTERVAL_MS,
+  onChange: () => {
+    refreshYearSettings?.();
+    for (const refresh of openSongViews.values()) refresh();
+  },
+  onDone: ({ total, found, missing, skipped, processed, stopping }) => {
+    const extra = [skipped ? `${skipped} 曲は変更済み・削除済みのため飛ばしました` : '',
+      stopping ? `停止しました（未処理 ${total - processed} 曲）` : ''].filter(Boolean);
+    toast(`${total} 曲のうち ${found} 曲に年を入れました。${missing} 曲は見つかりませんでした${extra.length ? `。${extra.join('。')}` : ''}`);
+  },
+});
 
 // ---------- 小さな道具 ----------
 
@@ -463,6 +477,7 @@ function renderTagFilter() {
 
 let lastStage = '';
 function renderList() {
+  refreshYearSettings?.();
   renderTagFilter();
   const pool = viewSongs().filter((s) => hasAllTags(s, state.tags, state.kinds));
   const counts = countByStage(pool, state.query);
@@ -1110,11 +1125,15 @@ function openSong(id) {
     return a;
   }
 
-  let yearInput = null, yearButton = null;
+  let yearInput = null, yearButton = null, yearStatus = null;
+  let findingYear = false;
   function syncYearField() {
     if (!get() || !yearInput) return;
     if (!yearInput.isEditing()) yearInput.value = get().year ?? '';
     yearButton.hidden = get().year !== null;
+    const bulkRunning = bulkYearSearch.snapshot().running;
+    yearButton.disabled = findingYear || bulkRunning;
+    yearStatus.hidden = !bulkRunning || get().year !== null;
   }
 
   function renderDetails() {
@@ -1147,12 +1166,17 @@ function openSong(id) {
       syncYearField();
     });
     yearButton = el('button', { type: 'button', class: 'year-search', hidden: song.year !== null, onclick: async () => {
-      yearButton.disabled = true;
-      const year = await findYear(state, id, { searchYear, save: () => persist(), onYear: () => { renderList(); syncYearField(); } });
-      yearButton.disabled = false;
+      if (bulkYearSearch.snapshot().running || findingYear) return;
+      findingYear = true;
+      syncYearField();
+      const year = await findYear(state, id, { searchYear, save: () => persist(), onYear: (id) => { renderList(); refreshSongView(id); } });
+      findingYear = false;
+      syncYearField();
       if (year === null && get()?.year === null) toast('見つかりませんでした');
     } }, '探す');
-    const yearCell = el('div', { class: 'cell year-cell' }, fieldCell('リリース年', yearInput), yearButton);
+    yearStatus = el('small', { class: 'muted year-search-status', text: 'まとめて探しています', role: 'status' });
+    syncYearField();
+    const yearCell = el('div', { class: 'cell year-cell' }, fieldCell('リリース年', yearInput), yearButton, yearStatus);
 
     const stage = stageSelect(song.stage);
     stage.addEventListener('change', () => {
@@ -1404,6 +1428,7 @@ async function importFile(file) {
   function doImport(mode) {
     mergeKinds();
     const before = state.songs;
+    if (mode === 'replace') bulkYearSearch.beforeReplace();
     state.songs = applyImport(state.songs, r.songs, mode);
     if (!persist()) {
       if (store.lastSaveError() === 'quota') {
@@ -1554,8 +1579,28 @@ function videoSettings(render) {
 
 function openSettings() {
   const body = el('div', {});
+  const yearSection = el('div', {});
+  const renderYears = () => {
+    const n = state.songs.filter((song) => song.year === null).length;
+    const p = bulkYearSearch.snapshot();
+    yearSection.textContent = '';
+    yearSection.append(
+      el('div', { class: 'sec', text: 'リリース年' }),
+      el('div', { class: 'list' },
+        p.running ? el('div', { class: 'cell', role: 'status', text: `探しています ${p.processed} / ${p.total}（入った ${p.found}）` }) : null,
+        el('button', {
+          type: 'button', class: 'cell cell-btn', 'data-bulk-year': '',
+          disabled: p.running ? p.stopping : n === 0,
+          onclick: () => { if (bulkYearSearch.snapshot().running) bulkYearSearch.stop(); else void bulkYearSearch.start(); },
+        }, p.running ? (p.stopping ? '停止中…' : '止める') : `年のない曲の年を探す（${n} 曲）`)),
+      el('p', { class: 'footnote', text: !p.running && n === 0 ? '年のない曲はありません' :
+        `iTunes で曲名とアーティストから探します。1 曲ずつ間をあけるので、${p.running ? p.total : n} 曲で約 ${Math.ceil((p.running ? p.total : n) * YEAR_SEARCH_INTERVAL_MS / 60000)} 分かかります。探している間はアプリを開いたままにしてください${DEMO ? '（デモは通信せず、間隔を短くしています）' : ''}` }),
+    );
+  };
+  refreshYearSettings = renderYears;
   const render = () => {
     body.textContent = '';
+    renderYears();
     const keyCells = [];
     if (DEMO) {
       keyCells.push(el('div', { class: 'cell' }, el('span', { class: 'muted', text: 'デモでは作り物の検索を使います（キーは使いません）' })));
@@ -1595,6 +1640,7 @@ function openSettings() {
       ...tagSettings(render),
       ...artistSettings(render),
       ...videoSettings(render),
+      yearSection,
       el('div', { class: 'sec', text: 'バックアップ' }),
       el('div', { class: 'list' },
         el('button', { type: 'button', class: 'cell cell-btn', onclick: () => exportData() }, '書き出す'),
@@ -1603,12 +1649,13 @@ function openSettings() {
       DEMO ? el('div', { class: 'sec', text: 'デモ' }) : null,
       DEMO ? el('div', { class: 'list' }, el('button', {
         type: 'button', class: 'cell cell-btn destructive',
-        onclick: () => { state.songs = demoSongs(); persist(); renderList(); render(); toast('デモのデータを最初に戻しました'); },
+        onclick: () => { bulkYearSearch.beforeReplace(); state.songs = demoSongs(); persist(); renderList(); render(); toast('デモのデータを最初に戻しました'); },
       }, 'デモのデータを最初に戻す')) : null,
     ].filter(Boolean));
   };
   render();
-  const sheet = openSheet({ title: '設定', right: { label: '完了', bold: true, onClick: () => sheet.close() }, body });
+  const sheet = openSheet({ title: '設定', right: { label: '完了', bold: true, onClick: () => sheet.close() }, body,
+    onClose: () => { if (refreshYearSettings === renderYears) refreshYearSettings = null; } });
 }
 
 // ---------- 起動 ----------
