@@ -1,4 +1,4 @@
-# DanceSongList
+# ダンスの曲リスト（DanceSongList）
 
 ダンスの練習曲を段階ごとに管理し、振り動画を練習用に再生する iPhone の Web アプリ
 
@@ -7,7 +7,7 @@
 | カテゴリ | アプリ |
 | 状態 | 試作中 |
 | 作る環境 | Mac（Dev） |
-| 公開 | https://kk-corder.github.io/app-dance-song-list/ |
+| 公開 | 公開（https://kk-corder.github.io/app-dance-song-list/） |
 
 <!-- 型の決まりは ~/Dev/_system/rules/repo_format.md §4。見出しの名前と順番を変えない -->
 

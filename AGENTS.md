@@ -14,7 +14,7 @@ Dev 共通ルール: `/Users/kakeru/Dev/_system/rules/dev.md`（Claude は指示
 - YouTube の動画はダウンロードしない・キャッシュしない（規約）。再生は埋め込み（IFrame Player API）だけ
 - Service Worker はアプリの殻だけをキャッシュし、youtube.com・googleapis.com などの外の通信を横取りしない。変えたらキャッシュ名を上げる
 - 公開リポジトリに本人の曲の一覧（`import/`）・認証情報を入れない。デモのデータは作り物
-- push（＝ Pages への公開）は本人の確認を取ってから
+- push（＝ GitHub Pages への公開）は、Claude の点検を通った変更なら聞かずに行う（`_system/rules/dev.md` §8。2026-12-15 本人）
 - 依存の追加は、ブリーフに明記されたものだけ。
 
 ## 検証方法
