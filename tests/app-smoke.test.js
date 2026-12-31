@@ -1003,7 +1003,7 @@ test('帯の画面: 比率・再生位置・境目・長押し・追加削除・
   const getDuration = player.getDuration;
   player.getDuration = () => 0; await wait(270);
   assert.equal(segments().length, 0);
-  assert.ok(sheet.querySelector('.part-timeline').textContent.includes('動画を読み込むと、パートの帯が出ます'));
+  assert.ok(sheet.querySelector('.part-timeline .part-track.skel'), '読み込み前は帯と同じ形の仮表示');
   assert.ok(sheet.querySelectorAll('.mark-chips button').every((b) => b.disabled));
   button('＋ chorus1').click(); assert.equal(practice.marks.chorus1, undefined);
   player.getDuration = getDuration; await wait(270);
@@ -1159,7 +1159,7 @@ test('一括年検索: 0曲では無効、進行中の再クリックは停止�
   await boot({ search: '', storage });
   $('#settings-button').click();
   assert.equal(topSheet().querySelector('[data-bulk-year]').disabled, true);
-  assert.match(topSheet().textContent, /年のない曲はありません/);
+  assert.equal(topSheet().querySelector('[data-bulk-year]').textContent, '年のない曲の年を探す（0 曲）');
   await closeAllSheets();
 
   let calls = 0; let resolveYear;

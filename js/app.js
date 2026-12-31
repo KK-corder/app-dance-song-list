@@ -842,11 +842,13 @@ function openSong(id) {
     timelineDuration = duration;
     timelineSegments = practice.segments();
     if (!parts.length) {
-      timelineBox.append(el('p', { class: 'footnote', text: 'Parts を選ぶと、パートごとに印を付け、帯を押して飛んだり長押しでくり返したりできます' }));
+      timelineBox.append(el('p', { class: 'footnote', text: 'Parts を選ぶと、ここにパートの帯が出ます' }));
       return;
     }
     if (!(duration > 0)) {
-      timelineBox.append(el('p', { class: 'footnote', text: '動画を読み込むと、パートの帯が出ます' }));
+      // 動画の長さが分かるまでは、帯と同じ形で待たせる（出たときに下がずれないように）
+      timelineBox.append(el('div', { class: 'part-track skel', role: 'img', 'aria-label': 'パートの帯（動画を読み込んでいます）' }),
+        el('p', { class: 'part-status', 'aria-hidden': 'true' }, ' '));
     } else {
       const track = el('div', { class: 'part-track', 'aria-label': 'パートの帯' });
       timelineSegments.forEach((segment, i) => {
@@ -896,7 +898,9 @@ function openSong(id) {
     }
     buttons.append(el('button', { type: 'button', class: 'mark-edit-toggle', disabled: !(duration > 0), 'aria-pressed': editingMarks ? 'true' : 'false',
       onclick: () => { editingMarks = !editingMarks; renderMarks(); update(); } }, editingMarks ? '終わる' : '印を直す'));
-    marksBox.append(buttons, el('p', { class: 'footnote', text: '帯を押すとそのパートへ。長押しでくり返し、もう一度長押しで解除。＋ で今の位置に印を付けます' }));
+    // 印のないパートがある間は、＋ の使い方も残す（12/31 Codex の点検: 帯の下の文は、今・次のパートが出ると消えるため）
+    const someUnset = parts.some((p) => !Object.hasOwn(marks, p));
+    marksBox.append(buttons, el('p', { class: 'footnote', text: `帯を押すとそのパートへ。長押しでくり返し、もう一度長押しで解除${someUnset ? '。＋ で今の位置に印を付けます' : ''}` }));
   }
   function updateTimeline(time, duration) {
     if (duration !== timelineDuration) renderMarks();
@@ -1253,9 +1257,9 @@ function openSong(id) {
     const savedInfo = videos.savedInfo(id);
     const savedRow = savedInfo ? el('div', { class: 'cell' }, el('span', { text: `この曲に保存済み（${formatSize(savedInfo.size)}）` }),
       el('button', { type: 'button', class: 'link-btn destructive-text', onclick: () => { videos.remove(id).then(() => { toast('保存した動画を消しました'); renderDetails(); }).catch(() => toast('消せませんでした')); } }, '保存を消す')) : null;
-    const howNote = savedInfo ? 'この曲の動画は端末の中に保存してあります（書き出しには入りません）'
+    const howNote = savedInfo ? '保存した動画は書き出しには入りません'
       : known ? 'アプリを閉じるまで、選んだ動画を覚えています。毎回使う曲は、再生画面の「この曲に保存」で残せます'
-        : '再生するときは写真から選びます。一度選ぶと、アプリを閉じるまで覚えています';
+        : '一度選ぶと、アプリを閉じるまで覚えています';
     const out = [el('div', { class: 'sec', text: '撮った動画' })];
     if (song.myVideo) {
       const v = song.myVideo;
@@ -1268,7 +1272,7 @@ function openSong(id) {
         playBtn, repick, savedRow,
         pick('1 コマを選び直す'),
         el('button', { type: 'button', class: 'cell cell-btn destructive', onclick: () => { save({ myVideo: null }); renderList(); renderDetails(); } }, '外す')),
-      el('p', { class: 'footnote', text: `${howNote}${v.name ? `（ファイル名 ${v.name}）` : ''}` }));
+      el('p', { class: 'footnote', text: howNote }));
     } else {
       out.push(el('div', { class: 'list' }, playBtn, repick, savedRow, pick('写真から選ぶ（1 コマだけ貼る）')),
         el('p', { class: 'footnote', text: howNote }));
@@ -1330,8 +1334,7 @@ function openMyVideoPlayer(file, songId, onChanged = () => {}) {
     el('div', { class: 'sec', text: '速さ' }),
     el('div', { class: 'seg rates', role: 'group', 'aria-label': '速さ' }, rateBtns),
     el('div', { class: 'list' }, el('div', { class: 'cell' }, el('span', { text: '左右反転（鏡）' }), mirror)),
-    saveCell(),
-    el('p', { class: 'footnote', text: '保存しなくても、アプリを閉じるまでは選び直さずに再生できます' }));
+    saveCell());
   const sheet = openSheet({ title, left: { label: '閉じる', onClick: () => sheet.close() }, body, onClose: () => { try { video.pause(); } catch { /* なくてよい */ } URL.revokeObjectURL(url); } });
 }
 
@@ -1361,10 +1364,10 @@ function openCandidates(id, onChosen) {
   url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
   const body = el('div', {},
     el('div', { class: 'sec', text: '候補' }),
-    cands.length ? el('div', { class: 'list' }, cands) : el('p', { class: 'footnote', text: '候補はまだありません。曲の画面の「振り動画を探す」で探せます' }),
+    cands.length ? el('div', { class: 'list' }, cands) : el('p', { class: 'footnote', text: '候補はまだありません' }),
     el('div', { class: 'sec', text: 'YouTube の URL を貼る' }),
     el('div', { class: 'list' }, el('label', { class: 'cell field' }, url), el('button', { type: 'button', class: 'cell cell-btn', onclick: apply }, '差し替える')),
-    el('p', { class: 'footnote', text: 'youtube.com/watch?v=… ・ youtu.be/… ・ youtube.com/shorts/… が使えます。差し替えると、くり返す区間は消えます' }));
+    el('p', { class: 'footnote', text: '差し替えると、くり返す区間は消えます' }));
   const sheet = openSheet({ title: 'ほかの動画にする', left: { label: 'キャンセル', onClick: () => sheet.close() }, body });
 }
 
@@ -1497,7 +1500,7 @@ function tagSettings(render) {
     el('div', { class: 'list' }, names.map((t) => el('button', { type: 'button', class: 'cell cell-btn tag-row', onclick: () => act(t) },
       el('span', { class: `tag-dot ${kindClass(t)}`, 'aria-hidden': 'true' }),
       el('span', { text: t }), el('span', { class: 'val', text: `${kindLabel(t)} · ${count(t)} 曲` })))),
-    el('p', { class: 'footnote', text: '押すと、全部の曲でまとめて名前・種類を変えたり消したりできます。同じ名前にすると 1 つにまとまります。アーティストは曲の「アーティスト」の欄から自動で並びます' }),
+    el('p', { class: 'footnote', text: '同じ名前に変えると 1 つにまとまります' }),
   ];
 }
 
@@ -1554,7 +1557,7 @@ function artistSettings(render) {
     el('div', { class: 'list artist-settings' }, names.map((a) => el('button', { type: 'button', class: 'cell cell-btn tag-row artist-row', onclick: () => act(a) },
       el('span', { class: 'tag-dot k-artist', 'aria-hidden': 'true' }),
       el('span', { text: a }), el('span', { class: 'val', text: `${infoText(a) ? `${infoText(a)} · ` : ''}${count(a)} 曲` })))),
-    el('p', { class: 'footnote', text: '押すと、グループ（girls・boys）と世代を決められます。決めると、その人の曲に自動でタグが付きます。名前を変える・消すもここから' }),
+    el('p', { class: 'footnote', text: 'グループ・世代を決めると、その人の曲に自動でタグが付きます' }),
   ];
 }
 
@@ -1584,7 +1587,7 @@ function openSettings() {
     const n = state.songs.filter((song) => song.year === null).length;
     const p = bulkYearSearch.snapshot();
     yearSection.textContent = '';
-    yearSection.append(
+    yearSection.append(...[
       el('div', { class: 'sec', text: 'リリース年' }),
       el('div', { class: 'list' },
         p.running ? el('div', { class: 'cell', role: 'status', text: `探しています ${p.processed} / ${p.total}（入った ${p.found}）` }) : null,
@@ -1593,9 +1596,9 @@ function openSettings() {
           disabled: p.running ? p.stopping : n === 0,
           onclick: () => { if (bulkYearSearch.snapshot().running) bulkYearSearch.stop(); else void bulkYearSearch.start(); },
         }, p.running ? (p.stopping ? '停止中…' : '止める') : `年のない曲の年を探す（${n} 曲）`)),
-      el('p', { class: 'footnote', text: !p.running && n === 0 ? '年のない曲はありません' :
+      !p.running && n === 0 ? null : el('p', { class: 'footnote', text:
         `iTunes で曲名とアーティストから探します。1 曲ずつ間をあけるので、${p.running ? p.total : n} 曲で約 ${Math.ceil((p.running ? p.total : n) * YEAR_SEARCH_INTERVAL_MS / 60000)} 分かかります。探している間はアプリを開いたままにしてください${DEMO ? '（デモは通信せず、間隔を短くしています）' : ''}` }),
-    );
+    ].filter(Boolean));
   };
   refreshYearSettings = renderYears;
   const render = () => {
@@ -1631,11 +1634,12 @@ function openSettings() {
     body.append(...[
       el('div', { class: 'sec', text: 'YouTube の API キー' }),
       el('div', { class: 'list' }, keyCells),
-      el('ol', { class: 'footnote steps' },
+      // キーの作り方は、キーを入れる欄があるときだけ出す
+      !DEMO && !store.getApiKey() ? el('ol', { class: 'footnote steps' },
         el('li', { text: 'Mac で Google Cloud のコンソールを開き、新しいプロジェクトを作る（請求先アカウントは設定しない）' }),
         el('li', { text: '「API とサービス」→「ライブラリ」で YouTube Data API v3 を有効にする' }),
         el('li', { text: '「認証情報」→「API キー」を作り、ウェブサイトを https://kk-corder.github.io/* に、API を YouTube Data API v3 だけに制限する' }),
-        el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })),
+        el('li', { text: 'キーをここに貼る（チャット・git には貼らない）' })) : null,
       el('p', { class: 'footnote', text: '1 回探すと 100 ユニット、1 日 10,000 ユニットまで（1 日 100 回ほど）。キーはこの端末の中だけに保存し、書き出しには入りません' }),
       ...tagSettings(render),
       ...artistSettings(render),

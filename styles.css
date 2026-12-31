@@ -356,3 +356,10 @@ html.video-full, html.video-full body { overflow: hidden; }
 .year-search { flex: 0 0 auto; min-width: 44px; min-height: 44px; color: var(--blue); }
 
 .k-year { --k: var(--gray); }
+
+/* 12/30: 動画の長さが分かるまでのパートの帯（同じ形のまま薄く明滅させる） */
+.part-track.skel { animation: skel-pulse 1.4s ease-in-out infinite; }
+@keyframes skel-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .part-track.skel { animation: none; } }
+/* 12/30: 撮った動画の再生の枠は、読み込む前から縦の動画が入る高さで取る（読み込むと下が押し下げられないように） */
+.my-player { height: 60vh; object-fit: contain; }
